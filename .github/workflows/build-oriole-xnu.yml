@@ -62,8 +62,13 @@ jobs:
       - name: Prepare writable MacOSX.sdk and availability.pl
         run: |
           ORIG_SDK=$(xcrun --sdk macosx --show-sdk-path)
-          WRITABLE_SDK="$RUNNER_TEMP/MacOSX.sdk"
-          rm -rf "$WRITABLE_SDK"
+          PLAT_DIR=$(xcrun --sdk macosx --show-sdk-platform-path)
+          SDK_BASENAME=$(basename "$ORIG_SDK")
+          WRITABLE_PLAT="$RUNNER_TEMP/Platforms/MacOSX.platform"
+          WRITABLE_SDK="$WRITABLE_PLAT/Developer/SDKs/$SDK_BASENAME"
+          rm -rf "$RUNNER_TEMP/Platforms"
+          mkdir -p "$WRITABLE_PLAT/Developer/SDKs"
+          cp "$PLAT_DIR/Info.plist" "$WRITABLE_PLAT/Info.plist"
           ditto "$ORIG_SDK" "$WRITABLE_SDK"
 
           mkdir -p "$WRITABLE_SDK/usr/local/libexec" "$WRITABLE_SDK/usr/local/include"
@@ -142,7 +147,10 @@ jobs:
             BUILD_STATIC_LINK=1 \
             BUILD_XNU_LIBRARY=0 \
             DO_CTFMERGE=0 \
+            CFLAGS_KERNEL=-mkernel \
+            CXXFLAGS_KERNEL=-fapple-kext \
             CFLAGS_EXTRA="-DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            CXXFLAGS_EXTRA="-Wno-error -Wno-elaborated-enum-base" \
             LD_KERNEL_LIBS="$CLANG_RT" \
             build 2>&1 | tee ../../logs/xnu-build.log
 
@@ -156,12 +164,32 @@ jobs:
             exit 1
           fi
 
-      - name: Upload kernel.macho and build logs
+      - name: Summarize build errors
+        if: always()
+        run: |
+          {
+            echo "### XNU Build Error Summary"
+            echo '```'
+            if [ -f logs/xnu-build.log ]; then
+              grep -B 4 -A 8 -E "(^| )error:|fatal error:|\*\*\* \[" logs/xnu-build.log | tail -n 60 || tail -n 40 logs/xnu-build.log
+            else
+              echo "logs/xnu-build.log not found"
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload kernel.macho
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: oriole-xnu-kernel
+          path: out/kernel.macho
+          retention-days: 14
+
+      - name: Upload build log
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: oriole-xnu-macos26
-          path: |
-            out/kernel.macho
-            logs/xnu-build.log
+          name: oriole-xnu-build-log
+          path: logs/xnu-build.log
           retention-days: 14
