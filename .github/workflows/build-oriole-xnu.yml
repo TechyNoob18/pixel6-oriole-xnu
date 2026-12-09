@@ -59,13 +59,63 @@ jobs:
               git -C work/xnu-src apply ../../patches/xnu-12377.121.6-akita.patch || true
           fi
 
+      - name: Prepare writable MacOSX.sdk and availability.pl
+        run: |
+          ORIG_SDK=$(xcrun --sdk macosx --show-sdk-path)
+          WRITABLE_SDK="$RUNNER_TEMP/MacOSX.sdk"
+          rm -rf "$WRITABLE_SDK"
+          ditto "$ORIG_SDK" "$WRITABLE_SDK"
+
+          mkdir -p "$WRITABLE_SDK/usr/local/libexec" "$WRITABLE_SDK/usr/local/include"
+          AVAIL_PL="$WRITABLE_SDK/usr/local/libexec/availability.pl"
+
+          FOUND_AVAIL=$(find work/macOS-ForSheng -name "availability.pl" -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$FOUND_AVAIL" ]; then
+            cp "$FOUND_AVAIL" "$AVAIL_PL"
+          else
+            cat << 'PLEOF' > "$AVAIL_PL"
+          #!/usr/bin/perl
+          use strict;
+          use warnings;
+
+          my $arg = $ARGV[0] // '--macosx';
+          if ($arg eq '--macosx') {
+            print "10.0 10.1 10.2 10.3 10.4 10.5 10.6 10.7 10.8 10.9 "
+                . "10.10 10.11 10.12 10.13 10.14 10.15 "
+                . "11.0 11.1 11.2 11.3 11.4 11.5 11.6 "
+                . "12.0 12.1 12.2 12.3 12.4 12.5 12.6 "
+                . "13.0 13.1 13.2 13.3 13.4 13.5 13.6 "
+                . "14.0 14.1 14.2 14.3 14.4 14.5 14.6 "
+                . "15.0 15.1 15.2 15.3 15.4 15.5 "
+                . "26.0 26.1 26.2 26.3 26.4 26.5\n";
+          } elsif ($arg eq '--ios') {
+            print "2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 26.0\n";
+          } elsif ($arg eq '--tvos') {
+            print "9.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 26.0\n";
+          } elsif ($arg eq '--watchos') {
+            print "2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 26.0\n";
+          } elsif ($arg eq '--bridgeos') {
+            print "2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0\n";
+          } elsif ($arg eq '--driverkit') {
+            print "19.0 20.0 21.0 22.0 23.0 24.0 25.0\n";
+          } elsif ($arg eq '--visionos' || $arg eq '--xros') {
+            print "1.0 2.0 26.0\n";
+          } else {
+            print "10.15 11.0 12.0 13.0 14.0 15.0 26.0\n";
+          }
+          PLEOF
+          fi
+          chmod +x "$AVAIL_PL"
+          "$AVAIL_PL" --macosx
+          echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
+
       - name: Build XNU kernel.macho (ARM64)
         env:
           BUILD_CFG: ${{ github.event.inputs.build_config || 'DEVELOPMENT' }}
         run: |
           set -o pipefail
           mkdir -p out logs
-          SDK_PATH=$(xcrun --sdk macosx --show-sdk-path)
+          SDK_PATH="${SDKROOT}"
           CLANG_RT=$(xcrun clang --print-libgcc-file-name 2>/dev/null || find "$(xcode-select -p)/Toolchains" -name "libclang_rt.cc_kext.a" | head -n 1 || true)
 
           cd work/xnu-src
@@ -73,6 +123,7 @@ jobs:
 
           make \
             SDKROOT="$SDK_PATH" \
+            KDKROOT="$SDK_PATH" \
             TARGET_CONFIGS="${BUILD_CFG} ARM64 T8103" \
             ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64e \
             ARM64_LARGE_MEMORY=1 \
