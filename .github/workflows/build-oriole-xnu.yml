@@ -1,0 +1,116 @@
+name: Build Oriole XNU (macOS 26 / Tahoe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      xnu_tag:
+        description: 'Apple OSS XNU tag'
+        required: false
+        default: 'xnu-12377.121.6'
+      build_config:
+        description: 'XNU build config (DEVELOPMENT or RELEASE)'
+        required: false
+        default: 'DEVELOPMENT'
+  push:
+    paths:
+      - '.github/workflows/build-oriole-xnu.yml'
+
+jobs:
+  build-xnu:
+    runs-on: macos-26
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 26 and inspect toolchain
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode*.app 2>/dev/null | head -n 1 || true)
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+          xcrun clang --version
+
+      - name: Install build dependencies
+        run: |
+          brew install cmake ninja python3 dtc lzfse || true
+
+      - name: Clone CrossDarwin macOS-ForSheng and Apple XNU
+        env:
+          XNU_TAG: ${{ github.event.inputs.xnu_tag || 'xnu-12377.121.6' }}
+        run: |
+          mkdir -p work
+          cd work
+          git clone --depth 1 https://github.com/CrossDarwin/macOS-ForSheng.git macOS-ForSheng
+          git clone --depth 1 --branch "$XNU_TAG" https://github.com/apple-oss-distributions/xnu.git xnu-src
+
+      - name: Apply patches (if present in repo)
+        run: |
+          if [ -f patches/macOS-ForSheng-ca57db7.patch ]; then
+            git -C work/macOS-ForSheng apply --check ../../patches/macOS-ForSheng-ca57db7.patch && \
+              git -C work/macOS-ForSheng apply ../../patches/macOS-ForSheng-ca57db7.patch || true
+          fi
+          if [ -f patches/xnu-12377.121.6-akita.patch ]; then
+            git -C work/xnu-src apply --check ../../patches/xnu-12377.121.6-akita.patch && \
+              git -C work/xnu-src apply ../../patches/xnu-12377.121.6-akita.patch || true
+          fi
+
+      - name: Build XNU kernel.macho (ARM64)
+        env:
+          BUILD_CFG: ${{ github.event.inputs.build_config || 'DEVELOPMENT' }}
+        run: |
+          set -o pipefail
+          mkdir -p out logs
+          SDK_PATH=$(xcrun --sdk macosx --show-sdk-path)
+          CLANG_RT=$(xcrun clang --print-libgcc-file-name 2>/dev/null || find "$(xcode-select -p)/Toolchains" -name "libclang_rt.cc_kext.a" | head -n 1 || true)
+
+          cd work/xnu-src
+          mkdir -p build/obj build/sym build/dst
+
+          make \
+            SDKROOT="$SDK_PATH" \
+            TARGET_CONFIGS="${BUILD_CFG} ARM64 T8103" \
+            ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64e \
+            ARM64_LARGE_MEMORY=1 \
+            ARM64_LINK_ADDR=0xfffffe0007004000 \
+            RC_DARWIN_KERNEL_VERSION=25.5.0 \
+            RC_ProjectSourceVersion=12377.121.6 \
+            DEPLOYMENT_TARGET_FLAGS="-mmacosx-version-min=26.0 -DXNU_TARGET_OS_OSX" \
+            BUILD_LTO=0 \
+            BOUND_CHECKS=0 \
+            BUILD_WERROR=0 \
+            MAKEJOBS="-j$(sysctl -n hw.ncpu)" \
+            KERNEL_SDKROOT="$(pwd)/build/dst" \
+            OBJROOT="$(pwd)/build/obj" \
+            SYMROOT="$(pwd)/build/sym" \
+            DSTROOT="$(pwd)/build/dst" \
+            BUILD_STATIC_LINK=1 \
+            BUILD_XNU_LIBRARY=0 \
+            DO_CTFMERGE=0 \
+            CFLAGS_EXTRA="-DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            LD_KERNEL_LIBS="$CLANG_RT" \
+            build 2>&1 | tee ../../logs/xnu-build.log
+
+          KERNEL_BIN=$(find build/obj -maxdepth 3 -type f -name "kernel*" ! -name "*.dSYM" ! -name "*.ctf" | head -n 1)
+          if [ -n "$KERNEL_BIN" ]; then
+            cp "$KERNEL_BIN" ../../out/kernel.macho
+            file ../../out/kernel.macho
+            ls -lh ../../out/kernel.macho
+          else
+            echo "ERROR: kernel binary not produced" >&2
+            exit 1
+          fi
+
+      - name: Upload kernel.macho and build logs
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oriole-xnu-macos26
+          path: |
+            out/kernel.macho
+            logs/xnu-build.log
+          retention-days: 14
