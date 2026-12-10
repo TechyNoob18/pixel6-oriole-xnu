@@ -426,13 +426,20 @@ jobs:
               }
           }
           """
-              ai = ai.replace("__startup_func\nvoid\narm_init(", decl + "\n__startup_func\nvoid\narm_init(", 1)
-              # Call oriole_early_banner right inside arm_init before arm_vm_init
+              # Place declaration right before the first function/after boot.h include
+              ai = ai.replace("#include <pexpert/arm64/boot.h>", "#include <pexpert/arm64/boot.h>\n" + decl, 1)
+              if "oriole_early_banner" not in ai:
+                  ai = ai.replace("__startup_func\nvoid\narm_init(", decl + "\n__startup_func\nvoid\narm_init(", 1)
               ai = re.sub(
-                  r'(arm_vm_init\s*\([^;]+;)',
-                  r'oriole_early_banner(args);\n\t\1\n\toriole_decon_init(ml_io_map(0x1C300000ULL, 0x1000ULL));',
+                  r'(\narm_init\s*\([^)]*\)\s*\{)',
+                  r'\1\n\toriole_early_banner(args);',
                   ai,
                   count=1
+              )
+              ai = ai.replace(
+                  "PE_create_console();",
+                  "oriole_decon_init(ml_io_map(0x1C300000ULL, 0x1000ULL));\n\tPE_create_console();",
+                  1
               )
               # Ensure video console stays enabled even if serial=3 is passed
               ai = ai.replace(
