@@ -409,35 +409,14 @@ jobs:
               vc_path.write_text(vc)
               print("Patched osfmk/console/video_console.c")
 
-          # 2. Patch osfmk/arm/arm_init.c for early cyan bar + ml_io_map(0x1C300000, 0x1000)
+          # 2. Patch osfmk/arm/arm_init.c: ONLY call ml_io_map AFTER arm_vm_init (MMU is already ON in arm_init!)
           ai_path = Path("osfmk/arm/arm_init.c")
           ai = ai_path.read_text()
           if "oriole_decon_init" not in ai:
               decl = """
           extern void oriole_decon_init(vm_offset_t decon_virt);
-          static void oriole_early_banner(const boot_args *args) {
-              if (args && args->Video.v_baseAddr && args->Video.v_width) {
-                  volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)args->Video.v_baseAddr;
-                  uint64_t pixels = args->Video.v_width * 8ULL;
-                  for (uint64_t i = 0; i < pixels; i++) {
-                      fb[i] = 0xFF00FFFFU;
-                  }
-                  __asm__ volatile("dsb sy" ::: "memory");
-                  *(volatile uint32_t *)0x1C300030ULL = 0x3061U;
-                  __asm__ volatile("dsb sy" ::: "memory");
-              }
-          }
           """
-              # Place declaration right before the first function/after boot.h include
               ai = ai.replace("#include <pexpert/arm64/boot.h>", "#include <pexpert/arm64/boot.h>\n" + decl, 1)
-              if "oriole_early_banner" not in ai:
-                  ai = ai.replace("__startup_func\nvoid\narm_init(", decl + "\n__startup_func\nvoid\narm_init(", 1)
-              ai = re.sub(
-                  r'(\narm_init\s*\([^)]*\)\s*\{)',
-                  r'\1\n\toriole_early_banner(args);',
-                  ai,
-                  count=1
-              )
               ai = ai.replace(
                   "PE_create_console();",
                   "oriole_decon_init(ml_io_map(0x1C300000ULL, 0x1000ULL));\n\tPE_create_console();",
@@ -450,6 +429,38 @@ jobs:
               )
               ai_path.write_text(ai)
               print("Patched osfmk/arm/arm_init.c")
+
+          # 3. Patch osfmk/arm64/start.s: draw a thin yellow bar at start_first_cpu BEFORE MMU is enabled
+          st_path = Path("osfmk/arm64/start.s")
+          st = st_path.read_text()
+          if "oriole_start_banner" not in st:
+              banner_asm = """
+          // oriole_start_banner: MMU is OFF here, x0 = physical boot_args *
+          \tldr\tx9, [x0, #40]
+          \tcbz\tx9, L_oriole_skip_banner
+          \tmovz\tw10, #0xFF00
+          \tmovk\tw10, #0xFFFF, lsl #16
+          \tmovz\tx11, #8640
+          L_oriole_px:
+          \tstr\tw10, [x9], #4
+          \tsubs\tx11, x11, #1
+          \tb.ne\tL_oriole_px
+          \tdsb\tsy
+          \tmovz\tx9, #0x0030
+          \tmovk\tx9, #0x1C30, lsl #16
+          \tmovz\tw10, #0x3061
+          \tstr\tw10, [x9]
+          \tdsb\tsy
+          L_oriole_skip_banner:
+          """
+              st = re.sub(
+                  r'(LEXT\(_start_first_cpu\)\s*\n)',
+                  r'\1' + banner_asm,
+                  st,
+                  count=1
+              )
+              st_path.write_text(st)
+              print("Patched osfmk/arm64/start.s")
           PATCH_EOF
           mkdir -p build/obj build/sym build/dst/usr/local/lib/kernel/platform
           cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/libfirehose_kernel.a
