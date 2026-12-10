@@ -157,7 +157,9 @@ jobs:
             kTCTypeLTRS = 3,
             kTCTypeCryptex1BootOS = 4,
             kTCTypeCryptex1BootApp = 5,
-            kTCTypeTotal = 6
+            kTCTypeDTRS = 6,
+            kTCTypeTotal = 7,
+            kTCTypeInvalid = 0xFF
           } TCType_t;
           typedef enum _TCQueryType {
             kTCQueryTypeStatic = 0,
@@ -189,9 +191,11 @@ jobs:
           } TrustCacheQueryToken_t;
           typedef struct _TCTypeConfigEntry {
             bool supported;
+            const char *entitlementValue;
           } TCTypeConfigEntry_t;
           static const TCTypeConfigEntry_t TCTypeConfig[kTCTypeTotal] = {
-            {true}, {true}, {true}, {true}, {true}, {true}
+            {true, NULL}, {true, NULL}, {true, NULL}, {true, NULL},
+            {true, NULL}, {true, NULL}, {true, NULL}
           };
           static inline TCReturn_t trustCacheInitializeRuntime(TrustCacheRuntime_t *rt, ...) {
             TCReturn_t r = {kTCReturnSuccess, 0, 0};
