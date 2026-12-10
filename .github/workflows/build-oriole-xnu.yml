@@ -116,7 +116,7 @@ jobs:
           # Populate missing private KDK headers (TrustCache, CoreEntitlements, etc.)
           INC_DIR="$WRITABLE_SDK/usr/local/include"
           KINC_DIR="$WRITABLE_SDK/usr/local/include/kernel"
-          mkdir -p "$INC_DIR/TrustCache" "$INC_DIR/CoreEntitlements/V2" "$INC_DIR/CodeSignature" "$KINC_DIR"
+          mkdir -p "$INC_DIR/TrustCache" "$INC_DIR/CoreEntitlements/V2" "$INC_DIR/CodeSignature" "$INC_DIR/os" "$KINC_DIR"
 
           # Copy any private headers provided by macOS-ForSheng if present
           for hdir in TrustCache CoreEntitlements corecrypto img4 firehose firebloom; do
@@ -206,13 +206,45 @@ jobs:
           #ifndef kCSWebBrowserNetworkEntitlement
           #define kCSWebBrowserNetworkEntitlement "com.apple.developer.web-browser-engine.networking"
           #endif
+          #ifndef kCSWebBrowserHostEntitlement
+          #define kCSWebBrowserHostEntitlement "com.apple.developer.web-browser-engine.host"
+          #endif
+          #ifndef kCSWebBrowserGPUEntitlement
+          #define kCSWebBrowserGPUEntitlement "com.apple.developer.web-browser-engine.rendering"
+          #endif
+          #ifndef kCSWebBrowserWebContentEntitlement
+          #define kCSWebBrowserWebContentEntitlement "com.apple.developer.web-browser-engine.webcontent"
+          #endif
           #endif /* _CODESIGNATURE_ENTITLEMENTS_H_ */
+          H_EOF
+          fi
+
+          FOUND_FH=$(find work/macOS-ForSheng -name "firehose_buffer_private.h" -type f 2>/dev/null | head -n 1 || true)
+          if [ -n "$FOUND_FH" ]; then
+            cp "$FOUND_FH" "$INC_DIR/os/firehose_buffer_private.h"
+          elif [ ! -f "$INC_DIR/os/firehose_buffer_private.h" ]; then
+            cat << 'H_EOF' > "$INC_DIR/os/firehose_buffer_private.h"
+          #ifndef _OS_FIREHOSE_BUFFER_PRIVATE_H_
+          #define _OS_FIREHOSE_BUFFER_PRIVATE_H_
+          #include <stdint.h>
+          #include <stdbool.h>
+          #include <stddef.h>
+          typedef union firehose_tracepoint_id_u {
+            uint64_t ftid_value;
+          } firehose_tracepoint_id_t;
+          typedef struct firehose_tracepoint_s *firehose_tracepoint_t;
+          typedef struct firehose_buffer_s *firehose_buffer_t;
+          typedef struct firehose_chunk_s *firehose_chunk_t;
+          typedef uint16_t firehose_tracepoint_code_t;
+          typedef uint8_t firehose_stream_t;
+          #endif /* _OS_FIREHOSE_BUFFER_PRIVATE_H_ */
           H_EOF
           fi
 
           ln -sfn "$INC_DIR/TrustCache" "$KINC_DIR/TrustCache"
           ln -sfn "$INC_DIR/CoreEntitlements" "$KINC_DIR/CoreEntitlements"
           ln -sfn "$INC_DIR/CodeSignature" "$KINC_DIR/CodeSignature"
+          ln -sfn "$INC_DIR/os" "$KINC_DIR/os"
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
       - name: Build XNU kernel.macho (ARM64)
@@ -231,8 +263,8 @@ jobs:
           make \
             SDKROOT="$SDK_PATH" \
             KDKROOT="$SDK_PATH" \
-            TARGET_CONFIGS="${BUILD_CFG} ARM64 T8103" \
-            ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64e \
+            TARGET_CONFIGS="${BUILD_CFG} ARM64 VMAPPLE" \
+            ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64 \
             ARM64_LARGE_MEMORY=1 \
             ARM64_LINK_ADDR=0xfffffe0007004000 \
             RC_DARWIN_KERNEL_VERSION=25.5.0 \
