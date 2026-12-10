@@ -169,6 +169,13 @@ jobs:
           #ifndef _COREENTITLEMENTS_V2_API_H_
           #define _COREENTITLEMENTS_V2_API_H_
           #include <CoreEntitlements/Runtime.h>
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          typedef struct CEContext *CEContext_t;
+          #ifdef __cplusplus
+          }
+          #endif
           #endif /* _COREENTITLEMENTS_V2_API_H_ */
           H_EOF
           fi
@@ -177,7 +184,16 @@ jobs:
             cat << 'H_EOF' > "$INC_DIR/CoreEntitlements/V2/Kernel.h"
           #ifndef _COREENTITLEMENTS_V2_KERNEL_H_
           #define _COREENTITLEMENTS_V2_KERNEL_H_
-          #include <CoreEntitlements/Runtime.h>
+          #include <CoreEntitlements/V2/API.h>
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          typedef struct CEKernelAPI {
+            uint64_t version;
+          } CEKernelAPI_t;
+          #ifdef __cplusplus
+          }
+          #endif
           #endif /* _COREENTITLEMENTS_V2_KERNEL_H_ */
           H_EOF
           fi
