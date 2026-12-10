@@ -116,7 +116,7 @@ jobs:
           # Populate missing private KDK headers (TrustCache, CoreEntitlements, etc.)
           INC_DIR="$WRITABLE_SDK/usr/local/include"
           KINC_DIR="$WRITABLE_SDK/usr/local/include/kernel"
-          mkdir -p "$INC_DIR/TrustCache" "$INC_DIR/CoreEntitlements/V2" "$KINC_DIR"
+          mkdir -p "$INC_DIR/TrustCache" "$INC_DIR/CoreEntitlements/V2" "$INC_DIR/CodeSignature" "$KINC_DIR"
 
           # Copy any private headers provided by macOS-ForSheng if present
           for hdir in TrustCache CoreEntitlements corecrypto img4 firehose firebloom; do
@@ -198,8 +198,18 @@ jobs:
           H_EOF
           fi
 
+          if [ ! -f "$INC_DIR/CodeSignature/Entitlements.h" ]; then
+            cat << 'H_EOF' > "$INC_DIR/CodeSignature/Entitlements.h"
+          #ifndef _CODESIGNATURE_ENTITLEMENTS_H_
+          #define _CODESIGNATURE_ENTITLEMENTS_H_
+          #include <CoreEntitlements/V2/API.h>
+          #endif /* _CODESIGNATURE_ENTITLEMENTS_H_ */
+          H_EOF
+          fi
+
           ln -sfn "$INC_DIR/TrustCache" "$KINC_DIR/TrustCache"
           ln -sfn "$INC_DIR/CoreEntitlements" "$KINC_DIR/CoreEntitlements"
+          ln -sfn "$INC_DIR/CodeSignature" "$KINC_DIR/CodeSignature"
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
       - name: Build XNU kernel.macho (ARM64)
@@ -237,8 +247,8 @@ jobs:
             DO_CTFMERGE=0 \
             CFLAGS_KERNEL=-mkernel \
             CXXFLAGS_KERNEL=-fapple-kext \
-            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
-            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -Wno-error -Wno-elaborated-enum-base" \
+            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -Wno-error -Wno-elaborated-enum-base" \
             LD_KERNEL_LIBS="$CLANG_RT" \
             build 2>&1 | tee ../../logs/xnu-build.log
 
