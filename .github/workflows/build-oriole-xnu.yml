@@ -367,6 +367,81 @@ jobs:
           fi
           sed -i '' 's/#error "Expecting CAS implementation of os_atomic_rmw_loop()"/\/\* allow arm64 LL\/SC \*\//' osfmk/kern/sched_clutch.c || true
           sed -i '' -e 's/mrs[[:space:]]\{1,\}\(x[0-9]\{1,\}\),[[:space:]]*CPU_OVRD/mov \1, #0/g' -e 's/msr[[:space:]]\{1,\}CPU_OVRD,[[:space:]]*x[0-9]\{1,\}/nop/g' osfmk/arm64/machine_routines_asm.s || true
+
+          python3 - << 'PATCH_EOF'
+          from pathlib import Path
+          import re
+
+          # 1. Patch osfmk/console/video_console.c for Pixel 6 DECON (0x1C300030 = 0x3061)
+          vc_path = Path("osfmk/console/video_console.c")
+          vc = vc_path.read_text()
+          if "oriole_decon_flush" not in vc:
+              hook = """
+          static volatile uint32_t *oriole_decon_vintcon0 = NULL;
+          void oriole_decon_init(vm_offset_t decon_virt);
+          void oriole_decon_init(vm_offset_t decon_virt) {
+              if (decon_virt) {
+                  oriole_decon_vintcon0 = (volatile uint32_t *)(decon_virt + 0x30ULL);
+              }
+          }
+          static inline void oriole_decon_flush(void) {
+              if (oriole_decon_vintcon0) {
+                  __asm__ volatile("dsb sy" ::: "memory");
+                  *oriole_decon_vintcon0 = 0x3061U;
+                  __asm__ volatile("dsb sy" ::: "memory");
+              }
+          }
+          """
+              vc = vc.replace("void\nvcputc_options(", hook + "\nvoid\nvcputc_options(", 1)
+              # Trigger DECON flush on newline in vcputc_options and after vc_clear/vc_scroll_up
+              vc = vc.replace(
+                  "VCPUTC_LOCK_LOCK();",
+                  "VCPUTC_LOCK_LOCK();\n\t\tbool __oriole_nl = (c == '\\n');",
+                  1
+              )
+              vc = vc.replace(
+                  "VCPUTC_LOCK_UNLOCK();",
+                  "VCPUTC_LOCK_UNLOCK();\n\t\tif (__oriole_nl) { oriole_decon_flush(); }",
+                  1
+              )
+              vc_path.write_text(vc)
+              print("Patched osfmk/console/video_console.c")
+
+          # 2. Patch osfmk/arm/arm_init.c for early cyan bar + ml_io_map(0x1C300000, 0x1000)
+          ai_path = Path("osfmk/arm/arm_init.c")
+          ai = ai_path.read_text()
+          if "oriole_decon_init" not in ai:
+              decl = """
+          extern void oriole_decon_init(vm_offset_t decon_virt);
+          static void oriole_early_banner(const boot_args *args) {
+              if (args && args->Video.v_baseAddr && args->Video.v_width) {
+                  volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)args->Video.v_baseAddr;
+                  uint64_t pixels = args->Video.v_width * 8ULL;
+                  for (uint64_t i = 0; i < pixels; i++) {
+                      fb[i] = 0xFF00FFFFU;
+                  }
+                  __asm__ volatile("dsb sy" ::: "memory");
+                  *(volatile uint32_t *)0x1C300030ULL = 0x3061U;
+                  __asm__ volatile("dsb sy" ::: "memory");
+              }
+          }
+          """
+              ai = ai.replace("__startup_func\nvoid\narm_init(", decl + "\n__startup_func\nvoid\narm_init(", 1)
+              # Call oriole_early_banner right inside arm_init before arm_vm_init
+              ai = re.sub(
+                  r'(arm_vm_init\s*\([^;]+;)',
+                  r'oriole_early_banner(args);\n\t\1\n\toriole_decon_init(ml_io_map(0x1C300000ULL, 0x1000ULL));',
+                  ai,
+                  count=1
+              )
+              # Ensure video console stays enabled even if serial=3 is passed
+              ai = ai.replace(
+                  "(void)switch_to_serial_console();",
+                  "/* keep video console active on oriole */"
+              )
+              ai_path.write_text(ai)
+              print("Patched osfmk/arm/arm_init.c")
+          PATCH_EOF
           mkdir -p build/obj build/sym build/dst/usr/local/lib/kernel/platform
           cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/libfirehose_kernel.a
           cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/platform/libfirehose_kernel.a
