@@ -136,19 +136,24 @@ jobs:
           #ifdef __cplusplus
           extern "C" {
           #endif
+          #define kUUIDSize 16U
+          #define kTCEntryHashSize 20U
+          #define kTCReturnSuccess 0U
           typedef uint32_t TCReturn_t;
           typedef uint32_t TCType_t;
           typedef uint32_t TCQueryType_t;
           typedef uint64_t TCCapabilities_t;
-          #define kTCReturnSuccess 0U
           typedef struct _TrustCache {
             uint32_t version;
-            uint8_t  uuid[16];
+            uint8_t  uuid[kUUIDSize];
             uint32_t num_entries;
           } TrustCache_t;
           typedef struct _TrustCacheRuntime {
             uint32_t version;
           } TrustCacheRuntime_t;
+          typedef struct _TrustCacheMutableRuntime {
+            uint32_t version;
+          } TrustCacheMutableRuntime_t;
           typedef struct _TrustCacheQueryToken {
             uint64_t reserved[4];
           } TrustCacheQueryToken_t;
@@ -163,29 +168,17 @@ jobs:
             cat << 'H_EOF' > "$INC_DIR/CoreEntitlements/V2/API.h"
           #ifndef _COREENTITLEMENTS_V2_API_H_
           #define _COREENTITLEMENTS_V2_API_H_
-          #include <stdint.h>
-          #include <stdbool.h>
-          #include <stddef.h>
-          #ifdef __cplusplus
-          extern "C" {
-          #endif
-          typedef struct CEQueryContext *CEQueryContext_t;
-          typedef const struct CEError *CEError_t;
-          typedef struct CEBuffer {
-            const uint8_t *data;
-            size_t length;
-          } CEBuffer;
-          typedef struct CEValidationResult {
-            uint64_t version;
-            bool is_valid;
-          } CEValidationResult;
-          typedef struct CEQueryOperation {
-            uint64_t opcode;
-          } CEQueryOperation_t;
-          #ifdef __cplusplus
-          }
-          #endif
+          #include <CoreEntitlements/Runtime.h>
           #endif /* _COREENTITLEMENTS_V2_API_H_ */
+          H_EOF
+          fi
+
+          if [ ! -f "$INC_DIR/CoreEntitlements/V2/Kernel.h" ]; then
+            cat << 'H_EOF' > "$INC_DIR/CoreEntitlements/V2/Kernel.h"
+          #ifndef _COREENTITLEMENTS_V2_KERNEL_H_
+          #define _COREENTITLEMENTS_V2_KERNEL_H_
+          #include <CoreEntitlements/Runtime.h>
+          #endif /* _COREENTITLEMENTS_V2_KERNEL_H_ */
           H_EOF
           fi
 
