@@ -138,18 +138,48 @@ jobs:
           #endif
           #define kUUIDSize 16U
           #define kTCEntryHashSize 20U
-          #define kTCReturnSuccess 0U
-          typedef uint32_t TCReturn_t;
-          typedef uint32_t TCType_t;
-          typedef uint32_t TCQueryType_t;
+          enum {
+            kTCReturnSuccess = 0,
+            kTCReturnError = 1,
+            kTCReturnNotFound = 2,
+            kTCReturnDuplicate = 3,
+            kTCReturnInvalid = 4
+          };
+          typedef struct _TCReturn {
+            uint32_t error;
+            uint32_t component;
+            uint32_t uniqueError;
+          } TCReturn_t;
+          typedef enum _TCType {
+            kTCTypeStatic = 0,
+            kTCTypeEngineering = 1,
+            kTCTypeLegacy = 2,
+            kTCTypeLTRS = 3,
+            kTCTypeCryptex1BootOS = 4,
+            kTCTypeCryptex1BootApp = 5,
+            kTCTypeTotal = 6
+          } TCType_t;
+          typedef enum _TCQueryType {
+            kTCQueryTypeStatic = 0,
+            kTCQueryTypeRuntime = 1,
+            kTCQueryTypeTotal = 2
+          } TCQueryType_t;
           typedef uint64_t TCCapabilities_t;
+          #define kTCCapabilityNone 0ULL
           typedef struct _TrustCache {
             uint32_t version;
             uint8_t  uuid[kUUIDSize];
             uint32_t num_entries;
+            struct _TrustCache *next;
+            struct _TrustCache *prev;
           } TrustCache_t;
           typedef struct _TrustCacheRuntime {
             uint32_t version;
+            bool allowSecondStaticTC;
+            bool allowEngineeringTC;
+            bool allowLegacyTC;
+            TrustCache_t *staticHead;
+            TrustCache_t *mutableHead;
           } TrustCacheRuntime_t;
           typedef struct _TrustCacheMutableRuntime {
             uint32_t version;
@@ -157,6 +187,38 @@ jobs:
           typedef struct _TrustCacheQueryToken {
             uint64_t reserved[4];
           } TrustCacheQueryToken_t;
+          typedef struct _TCTypeConfigEntry {
+            bool supported;
+          } TCTypeConfigEntry_t;
+          static const TCTypeConfigEntry_t TCTypeConfig[kTCTypeTotal] = {
+            {true}, {true}, {true}, {true}, {true}, {true}
+          };
+          static inline TCReturn_t trustCacheInitializeRuntime(TrustCacheRuntime_t *rt, ...) {
+            TCReturn_t r = {kTCReturnSuccess, 0, 0};
+            if (rt) { rt->version = 1; }
+            return r;
+          }
+          static inline TCReturn_t trustCacheLoad(TrustCacheRuntime_t *rt, ...) {
+            TCReturn_t r = {kTCReturnSuccess, 0, 0};
+            (void)rt;
+            return r;
+          }
+          static inline TCReturn_t trustCacheQuery(const TrustCacheRuntime_t *rt, ...) {
+            TCReturn_t r = {kTCReturnNotFound, 0, 0};
+            (void)rt;
+            return r;
+          }
+          static inline TCReturn_t trustCacheCheckRuntimeForUUID(const TrustCacheRuntime_t *rt, ...) {
+            TCReturn_t r = {kTCReturnNotFound, 0, 0};
+            (void)rt;
+            return r;
+          }
+          static inline TCReturn_t trustCacheGetCapabilities(const TrustCacheQueryToken_t *tok, TCCapabilities_t *cap) {
+            TCReturn_t r = {kTCReturnSuccess, 0, 0};
+            (void)tok;
+            if (cap) { *cap = kTCCapabilityNone; }
+            return r;
+          }
           #ifdef __cplusplus
           }
           #endif
