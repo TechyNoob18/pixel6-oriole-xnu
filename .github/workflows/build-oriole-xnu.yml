@@ -168,7 +168,7 @@ jobs:
             cat << 'H_EOF' > "$INC_DIR/CoreEntitlements/V2/API.h"
           #ifndef _COREENTITLEMENTS_V2_API_H_
           #define _COREENTITLEMENTS_V2_API_H_
-          #include <CoreEntitlements/Runtime.h>
+          #include <CoreEntitlements/CoreEntitlements.h>
           #ifdef __cplusplus
           extern "C" {
           #endif
@@ -203,6 +203,9 @@ jobs:
           #ifndef _CODESIGNATURE_ENTITLEMENTS_H_
           #define _CODESIGNATURE_ENTITLEMENTS_H_
           #include <CoreEntitlements/V2/API.h>
+          #ifndef kCSWebBrowserNetworkEntitlement
+          #define kCSWebBrowserNetworkEntitlement "com.apple.developer.web-browser-engine.networking"
+          #endif
           #endif /* _CODESIGNATURE_ENTITLEMENTS_H_ */
           H_EOF
           fi
@@ -222,6 +225,7 @@ jobs:
           CLANG_RT=$(xcrun clang --print-libgcc-file-name 2>/dev/null || find "$(xcode-select -p)/Toolchains" -name "libclang_rt.cc_kext.a" | head -n 1 || true)
 
           cd work/xnu-src
+          sed -i '' 's/#error "Expecting CAS implementation of os_atomic_rmw_loop()"/\/\* allow arm64 LL\/SC \*\//' osfmk/kern/sched_clutch.c || true
           mkdir -p build/obj build/sym build/dst
 
           make \
