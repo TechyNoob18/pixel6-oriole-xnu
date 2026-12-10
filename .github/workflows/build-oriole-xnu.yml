@@ -446,7 +446,7 @@ jobs:
               if is_data:
                   new_lines.append(f'uint64_t {c_ident}[64] __asm__("{asm_name}") = {{0}};')
               else:
-                  new_lines.append(f'int64_t {c_ident}(void) __asm__("{asm_name}") {{ return 0; }}')
+                  new_lines.append(f'int64_t {c_ident}(void) __asm__("{asm_name}");\nint64_t {c_ident}(void) {{ return 0; }}')
 
           if new_lines:
               with open(stub_path, "a") as f:
