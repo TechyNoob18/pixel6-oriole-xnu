@@ -337,6 +337,12 @@ jobs:
           T_EOF
             cp "$INC_DIR/arm64/tunables/tunables.s" "$KINC_DIR/arm64/tunables/tunables.s"
           fi
+
+          mkdir -p "$WRITABLE_SDK/System/Library/KernelSupport"
+          echo 'int __oriole_ks_dummy = 0;' | xcrun clang -arch arm64 -c -x c - -o "$RUNNER_TEMP/ks_dummy.o"
+          ar rcs "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.DEVELOPMENT.a" "$RUNNER_TEMP/ks_dummy.o"
+          ar rcs "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.RELEASE.a" "$RUNNER_TEMP/ks_dummy.o"
+
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
       - name: Build XNU kernel.macho (ARM64)
