@@ -459,6 +459,52 @@ jobs:
                   st,
                   count=1
               )
+              # Tensor EL2/EL3 traps OSLAR_EL1 access
+              st = re.sub(r'^\s*msr\s+OSLAR_EL1\s*,\s*xzr.*$', '\t// msr OSLAR_EL1, xzr (disabled for Tensor)', st, flags=re.MULTILINE)
+              # Defer KVA VBAR_EL1 until after MMU is enabled in common_start
+              st = st.replace(
+                  '\tMSR_VBAR_EL1_X0\n\n#if HAS_APPLE_PAC',
+                  '\tmov\t\tx28, x0\n\n#if HAS_APPLE_PAC',
+                  1
+              )
+              st = st.replace(
+                  '\tMSR_SCTLR_EL1_X0\n\tisb\t\tsy',
+                  '\tMSR_SCTLR_EL1_X0\n\tisb\t\tsy\n\tmsr\t\tVBAR_EL1, x28\n\tisb',
+                  1
+              )
+              # Make LowExceptionVectorBase draw a RED bar at row 16 instead of silent hang
+              st = st.replace(
+                  'LEXT(LowExceptionVectorBase)\n\t/* EL1 SP 0 */\n\tb\t\t.',
+                  'LEXT(LowExceptionVectorBase)\n\t/* EL1 SP 0 */\n\tb\t\tL_oriole_early_exc',
+                  1
+              )
+              # Replace remaining 'b .' inside LowExceptionVectorBase (before .align 12, 0)
+              low_idx = st.find('LEXT(LowExceptionVectorBase)')
+              end_idx = st.find('\t.align 12, 0', low_idx)
+              if low_idx != -1 and end_idx != -1:
+                  vec_block = st[low_idx:end_idx]
+                  vec_block = re.sub(r'\tb\t+\.', '\tb\t\tL_oriole_early_exc', vec_block)
+                  exc_handler = """
+          L_oriole_early_exc:
+          \tmovz\tx9, #0x0E00
+          \tmovk\tx9, #0xFAC1, lsl #16
+          \tmovz\tw10, #0x0000
+          \tmovk\tw10, #0xFFFF, lsl #16
+          \tmovz\tx11, #8640
+          L_oriole_exc_px:
+          \tstr\tw10, [x9], #4
+          \tsubs\tx11, x11, #1
+          \tb.ne\tL_oriole_exc_px
+          \tdsb\tsy
+          \tmovz\tx9, #0x0030
+          \tmovk\tx9, #0x1C30, lsl #16
+          \tmovz\tw10, #0x3061
+          \tstr\tw10, [x9]
+          \tdsb\tsy
+          L_oriole_exc_hang:
+          \tb\t\tL_oriole_exc_hang
+          """
+                  st = st[:low_idx] + vec_block + exc_handler + st[end_idx:]
               st_path.write_text(st)
               print("Patched osfmk/arm64/start.s")
           PATCH_EOF
