@@ -112,6 +112,85 @@ jobs:
           fi
           chmod +x "$AVAIL_PL"
           "$AVAIL_PL" --macosx
+
+          # Populate missing private KDK headers (TrustCache, CoreEntitlements, etc.)
+          INC_DIR="$WRITABLE_SDK/usr/local/include"
+          KINC_DIR="$WRITABLE_SDK/usr/local/include/kernel"
+          mkdir -p "$INC_DIR/TrustCache" "$INC_DIR/CoreEntitlements/V2" "$KINC_DIR"
+
+          # Copy any private headers provided by macOS-ForSheng if present
+          for hdir in TrustCache CoreEntitlements corecrypto img4 firehose firebloom; do
+            FOUND_DIR=$(find work/macOS-ForSheng -type d -name "$hdir" 2>/dev/null | head -n 1 || true)
+            if [ -n "$FOUND_DIR" ]; then
+              cp -R "$FOUND_DIR" "$INC_DIR/"
+            fi
+          done
+
+          if [ ! -f "$INC_DIR/TrustCache/API.h" ]; then
+            cat << 'H_EOF' > "$INC_DIR/TrustCache/API.h"
+          #ifndef _TRUSTCACHE_API_H_
+          #define _TRUSTCACHE_API_H_
+          #include <stdint.h>
+          #include <stdbool.h>
+          #include <stddef.h>
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          typedef uint32_t TCReturn_t;
+          typedef uint32_t TCType_t;
+          typedef uint32_t TCQueryType_t;
+          typedef uint64_t TCCapabilities_t;
+          #define kTCReturnSuccess 0U
+          typedef struct _TrustCache {
+            uint32_t version;
+            uint8_t  uuid[16];
+            uint32_t num_entries;
+          } TrustCache_t;
+          typedef struct _TrustCacheRuntime {
+            uint32_t version;
+          } TrustCacheRuntime_t;
+          typedef struct _TrustCacheQueryToken {
+            uint64_t reserved[4];
+          } TrustCacheQueryToken_t;
+          #ifdef __cplusplus
+          }
+          #endif
+          #endif /* _TRUSTCACHE_API_H_ */
+          H_EOF
+          fi
+
+          if [ ! -f "$INC_DIR/CoreEntitlements/V2/API.h" ]; then
+            cat << 'H_EOF' > "$INC_DIR/CoreEntitlements/V2/API.h"
+          #ifndef _COREENTITLEMENTS_V2_API_H_
+          #define _COREENTITLEMENTS_V2_API_H_
+          #include <stdint.h>
+          #include <stdbool.h>
+          #include <stddef.h>
+          #ifdef __cplusplus
+          extern "C" {
+          #endif
+          typedef struct CEQueryContext *CEQueryContext_t;
+          typedef const struct CEError *CEError_t;
+          typedef struct CEBuffer {
+            const uint8_t *data;
+            size_t length;
+          } CEBuffer;
+          typedef struct CEValidationResult {
+            uint64_t version;
+            bool is_valid;
+          } CEValidationResult;
+          typedef struct CEQueryOperation {
+            uint64_t opcode;
+          } CEQueryOperation_t;
+          #ifdef __cplusplus
+          }
+          #endif
+          #endif /* _COREENTITLEMENTS_V2_API_H_ */
+          H_EOF
+          fi
+
+          ln -sfn "$INC_DIR/TrustCache" "$KINC_DIR/TrustCache"
+          ln -sfn "$INC_DIR/CoreEntitlements" "$KINC_DIR/CoreEntitlements"
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
       - name: Build XNU kernel.macho (ARM64)
@@ -149,8 +228,8 @@ jobs:
             DO_CTFMERGE=0 \
             CFLAGS_KERNEL=-mkernel \
             CXXFLAGS_KERNEL=-fapple-kext \
-            CFLAGS_EXTRA="-DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
-            CXXFLAGS_EXTRA="-Wno-error -Wno-elaborated-enum-base" \
+            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -Wno-error -Wno-elaborated-enum-base" \
             LD_KERNEL_LIBS="$CLANG_RT" \
             build 2>&1 | tee ../../logs/xnu-build.log
 
