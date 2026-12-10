@@ -454,7 +454,7 @@ jobs:
           L_oriole_skip_banner:
           """
               st = re.sub(
-                  r'(LEXT\(_start_first_cpu\)\s*\n)',
+                  r'(LEXT\(_?start_first_cpu\)\s*\n)',
                   r'\1' + banner_asm,
                   st,
                   count=1
