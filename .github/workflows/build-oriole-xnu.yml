@@ -331,7 +331,10 @@ jobs:
           ln -sfn "$INC_DIR/os" "$KINC_DIR/os"
           mkdir -p "$INC_DIR/arm64/tunables" "$KINC_DIR/arm64/tunables"
           if [ ! -f "$INC_DIR/arm64/tunables/tunables.s" ]; then
-            echo "/* oriole: no Apple silicon tunables */" > "$INC_DIR/arm64/tunables/tunables.s"
+            cat << 'T_EOF' > "$INC_DIR/arm64/tunables/tunables.s"
+          .macro APPLY_TUNABLES reg0, reg1, reg2
+          .endm
+          T_EOF
             cp "$INC_DIR/arm64/tunables/tunables.s" "$KINC_DIR/arm64/tunables/tunables.s"
           fi
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
@@ -348,7 +351,7 @@ jobs:
           cd work/xnu-src
           if [ ! -f osfmk/arm64/tunables/tunables.s ]; then
             mkdir -p osfmk/arm64/tunables
-            echo "/* oriole: no Apple silicon tunables */" > osfmk/arm64/tunables/tunables.s
+            printf '.macro APPLY_TUNABLES reg0, reg1, reg2\n.endm\n' > osfmk/arm64/tunables/tunables.s
           fi
           sed -i '' 's/#error "Expecting CAS implementation of os_atomic_rmw_loop()"/\/\* allow arm64 LL\/SC \*\//' osfmk/kern/sched_clutch.c || true
           mkdir -p build/obj build/sym build/dst
