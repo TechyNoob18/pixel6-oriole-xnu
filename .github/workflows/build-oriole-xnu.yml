@@ -295,6 +295,26 @@ jobs:
               cp "$FH_DIR/firehose_server_private.h" "$INC_DIR/os/firehose_server_private.h"
             fi
           fi
+          cat << 'H_EOF' >> "$INC_DIR/os/firehose_buffer_private.h"
+
+          #ifndef FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT
+          #define FIREHOSE_BUFFER_KERNEL_DEFAULT_CHUNK_COUNT 16
+          #endif
+          #ifndef FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES
+          #define FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES 4
+          #endif
+          static inline bool __firehose_kernel_configuration_valid(uint8_t chunk_count, uint8_t io_pages) {
+            (void)chunk_count; (void)io_pages;
+            return true;
+          }
+          static inline firehose_buffer_t __firehose_buffer_create(size_t *size) {
+            (void)size;
+            return NULL;
+          }
+          static inline void __firehose_merge_updates(firehose_buffer_t fb, uint64_t unique_pid, ...) {
+            (void)fb; (void)unique_pid;
+          }
+          H_EOF
 
           ln -sfn "$INC_DIR/TrustCache" "$KINC_DIR/TrustCache"
           ln -sfn "$INC_DIR/CoreEntitlements" "$KINC_DIR/CoreEntitlements"
@@ -338,8 +358,8 @@ jobs:
             DO_CTFMERGE=0 \
             CFLAGS_KERNEL=-mkernel \
             CXXFLAGS_KERNEL=-fapple-kext \
-            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
-            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base" \
+            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base" \
             LD_KERNEL_LIBS="$CLANG_RT" \
             build 2>&1 | tee ../../logs/xnu-build.log
 
