@@ -166,7 +166,8 @@ jobs:
           typedef enum _TCQueryType {
             kTCQueryTypeStatic = 0,
             kTCQueryTypeRuntime = 1,
-            kTCQueryTypeTotal = 2
+            kTCQueryTypeLoadable = 2,
+            kTCQueryTypeTotal = 3
           } TCQueryType_t;
           typedef uint64_t TCCapabilities_t;
           #define kTCCapabilityNone 0ULL
@@ -318,7 +319,7 @@ jobs:
             (void)size;
             return NULL;
           }
-          #define __firehose_merge_updates(...) ((void)0)
+          #define __firehose_merge_updates(...) (false)
           #define __firehose_buffer_tracepoint_reserve(...) ((firehose_tracepoint_t)NULL)
           #define __firehose_buffer_tracepoint_flush(...) ((void)0)
           H_EOF
