@@ -339,11 +339,11 @@ jobs:
           fi
 
           mkdir -p "$WRITABLE_SDK/System/Library/KernelSupport"
-          echo 'int __oriole_ks_dummy = 0;' | xcrun clang -arch arm64 -c -x c - -o "$RUNNER_TEMP/ks_dummy.o"
-          ar rcs "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.DEVELOPMENT.a" "$RUNNER_TEMP/ks_dummy.o"
-          ar rcs "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.RELEASE.a" "$RUNNER_TEMP/ks_dummy.o"
+          echo 'int __oriole_ks_dummy = 0;' | xcrun clang -arch arm64 -arch arm64e -c -x c - -o "$RUNNER_TEMP/ks_dummy.o"
+          xcrun libtool -static -o "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.DEVELOPMENT.a" "$RUNNER_TEMP/ks_dummy.o"
+          xcrun libtool -static -o "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.RELEASE.a" "$RUNNER_TEMP/ks_dummy.o"
             mkdir -p "$WRITABLE_SDK/usr/local/lib/kernel"
-            ar rcs "$WRITABLE_SDK/usr/local/lib/kernel/libfirehose_kernel.a" "$RUNNER_TEMP/ks_dummy.o"
+            xcrun libtool -static -o "$WRITABLE_SDK/usr/local/lib/kernel/libfirehose_kernel.a" "$RUNNER_TEMP/ks_dummy.o"
 
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
@@ -388,8 +388,8 @@ jobs:
             DO_CTFMERGE=0 \
             CFLAGS_KERNEL=-mkernel \
             CXXFLAGS_KERNEL=-fapple-kext \
-            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
-            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base -Wno-reserved-identifier" \
+            CFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            CXXFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base -Wno-reserved-identifier" \
             LD_KERNEL_LIBS="$CLANG_RT" \
             build 2>&1 | tee ../../logs/xnu-build.log
 
