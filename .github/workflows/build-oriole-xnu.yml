@@ -47,6 +47,8 @@ jobs:
           cd work
           git clone --depth 1 https://github.com/CrossDarwin/macOS-ForSheng.git macOS-ForSheng
           git clone --depth 1 --branch "$XNU_TAG" https://github.com/apple-oss-distributions/xnu.git xnu-src
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/apple-oss-distributions/libdispatch.git libdispatch
+          git -C libdispatch sparse-checkout set os firehose
 
       - name: Apply patches (if present in repo)
         run: |
@@ -285,26 +287,13 @@ jobs:
           H_EOF
           fi
 
-          FOUND_FH=$(find work/macOS-ForSheng -name "firehose_buffer_private.h" -type f 2>/dev/null | head -n 1 || true)
+          FOUND_FH=$(find work/libdispatch work/macOS-ForSheng -name "firehose_buffer_private.h" -type f 2>/dev/null | head -n 1 || true)
           if [ -n "$FOUND_FH" ]; then
             cp "$FOUND_FH" "$INC_DIR/os/firehose_buffer_private.h"
-          elif [ ! -f "$INC_DIR/os/firehose_buffer_private.h" ]; then
-            cat << 'H_EOF' > "$INC_DIR/os/firehose_buffer_private.h"
-          #ifndef _OS_FIREHOSE_BUFFER_PRIVATE_H_
-          #define _OS_FIREHOSE_BUFFER_PRIVATE_H_
-          #include <stdint.h>
-          #include <stdbool.h>
-          #include <stddef.h>
-          typedef union firehose_tracepoint_id_u {
-            uint64_t ftid_value;
-          } firehose_tracepoint_id_t;
-          typedef struct firehose_tracepoint_s *firehose_tracepoint_t;
-          typedef struct firehose_buffer_s *firehose_buffer_t;
-          typedef struct firehose_chunk_s *firehose_chunk_t;
-          typedef uint16_t firehose_tracepoint_code_t;
-          typedef uint8_t firehose_stream_t;
-          #endif /* _OS_FIREHOSE_BUFFER_PRIVATE_H_ */
-          H_EOF
+            FH_DIR=$(dirname "$FOUND_FH")
+            if [ -f "$FH_DIR/firehose_server_private.h" ]; then
+              cp "$FH_DIR/firehose_server_private.h" "$INC_DIR/os/firehose_server_private.h"
+            fi
           fi
 
           ln -sfn "$INC_DIR/TrustCache" "$KINC_DIR/TrustCache"
@@ -349,8 +338,8 @@ jobs:
             DO_CTFMERGE=0 \
             CFLAGS_KERNEL=-mkernel \
             CXXFLAGS_KERNEL=-fapple-kext \
-            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
-            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -Wno-error -Wno-elaborated-enum-base" \
+            CFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+            CXXFLAGS_EXTRA="-I$SDK_PATH/usr/local/include -march=armv8.2-a+lse -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base" \
             LD_KERNEL_LIBS="$CLANG_RT" \
             build 2>&1 | tee ../../logs/xnu-build.log
 
