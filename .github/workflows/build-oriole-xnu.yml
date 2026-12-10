@@ -167,7 +167,8 @@ jobs:
             kTCQueryTypeStatic = 0,
             kTCQueryTypeRuntime = 1,
             kTCQueryTypeLoadable = 2,
-            kTCQueryTypeTotal = 3
+            kTCQueryTypeAll = 3,
+            kTCQueryTypeTotal = 4
           } TCQueryType_t;
           typedef uint64_t TCCapabilities_t;
           #define kTCCapabilityNone 0ULL
@@ -328,6 +329,11 @@ jobs:
           ln -sfn "$INC_DIR/CoreEntitlements" "$KINC_DIR/CoreEntitlements"
           ln -sfn "$INC_DIR/CodeSignature" "$KINC_DIR/CodeSignature"
           ln -sfn "$INC_DIR/os" "$KINC_DIR/os"
+          mkdir -p "$INC_DIR/arm64/tunables" "$KINC_DIR/arm64/tunables"
+          if [ ! -f "$INC_DIR/arm64/tunables/tunables.s" ]; then
+            echo "/* oriole: no Apple silicon tunables */" > "$INC_DIR/arm64/tunables/tunables.s"
+            cp "$INC_DIR/arm64/tunables/tunables.s" "$KINC_DIR/arm64/tunables/tunables.s"
+          fi
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
       - name: Build XNU kernel.macho (ARM64)
@@ -340,6 +346,10 @@ jobs:
           CLANG_RT=$(xcrun clang --print-libgcc-file-name 2>/dev/null || find "$(xcode-select -p)/Toolchains" -name "libclang_rt.cc_kext.a" | head -n 1 || true)
 
           cd work/xnu-src
+          if [ ! -f osfmk/arm64/tunables/tunables.s ]; then
+            mkdir -p osfmk/arm64/tunables
+            echo "/* oriole: no Apple silicon tunables */" > osfmk/arm64/tunables/tunables.s
+          fi
           sed -i '' 's/#error "Expecting CAS implementation of os_atomic_rmw_loop()"/\/\* allow arm64 LL\/SC \*\//' osfmk/kern/sched_clutch.c || true
           mkdir -p build/obj build/sym build/dst
 
