@@ -392,18 +392,20 @@ jobs:
               }
           }
           """
-              vc = vc.replace("void\nvcputc_options(", hook + "\nvoid\nvcputc_options(", 1)
-              # Trigger DECON flush on newline in vcputc_options and after vc_clear/vc_scroll_up
-              vc = vc.replace(
-                  "VCPUTC_LOCK_LOCK();",
-                  "VCPUTC_LOCK_LOCK();\n\t\tbool __oriole_nl = (c == '\\n');",
-                  1
-              )
-              vc = vc.replace(
-                  "VCPUTC_LOCK_UNLOCK();",
-                  "VCPUTC_LOCK_UNLOCK();\n\t\tif (__oriole_nl) { oriole_decon_flush(); }",
-                  1
-              )
+              vc = vc.replace("#include <console/video_console.h>", "#include <console/video_console.h>\n" + hook, 1)
+              marker = "vcputc_options("
+              if marker in vc:
+                  head, tail = vc.split(marker, 1)
+                  tail = tail.replace(
+                      "VCPUTC_LOCK_LOCK();",
+                      "VCPUTC_LOCK_LOCK();\n\t\tbool __oriole_nl = (c == '\\n');",
+                      1
+                  ).replace(
+                      "VCPUTC_LOCK_UNLOCK();",
+                      "VCPUTC_LOCK_UNLOCK();\n\t\tif (__oriole_nl) { oriole_decon_flush(); }",
+                      1
+                  )
+                  vc = head + marker + tail
               vc_path.write_text(vc)
               print("Patched osfmk/console/video_console.c")
 
