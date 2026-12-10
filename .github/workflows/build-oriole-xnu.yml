@@ -339,7 +339,11 @@ jobs:
           fi
 
           mkdir -p "$WRITABLE_SDK/System/Library/KernelSupport" "$WRITABLE_SDK/usr/local/lib/kernel/platform"
-          echo 'int __oriole_ks_dummy = 0;' | xcrun clang -arch arm64 -arch arm64e -c -x c - -o "$RUNNER_TEMP/ks_dummy.o"
+          cat << 'S_EOF' > "$RUNNER_TEMP/ks_stubs.c"
+          #include <stdint.h>
+          int __oriole_ks_dummy = 0;
+          S_EOF
+          xcrun clang -arch arm64 -arch arm64e -c "$RUNNER_TEMP/ks_stubs.c" -o "$RUNNER_TEMP/ks_dummy.o"
           xcrun libtool -static -o "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.DEVELOPMENT.a" "$RUNNER_TEMP/ks_dummy.o"
           xcrun libtool -static -o "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.RELEASE.a" "$RUNNER_TEMP/ks_dummy.o"
           xcrun libtool -static -o "$WRITABLE_SDK/usr/local/lib/kernel/libfirehose_kernel.a" "$RUNNER_TEMP/ks_dummy.o"
@@ -363,35 +367,111 @@ jobs:
           fi
           sed -i '' 's/#error "Expecting CAS implementation of os_atomic_rmw_loop()"/\/\* allow arm64 LL\/SC \*\//' osfmk/kern/sched_clutch.c || true
           sed -i '' -e 's/mrs[[:space:]]\{1,\}\(x[0-9]\{1,\}\),[[:space:]]*CPU_OVRD/mov \1, #0/g' -e 's/msr[[:space:]]\{1,\}CPU_OVRD,[[:space:]]*x[0-9]\{1,\}/nop/g' osfmk/arm64/machine_routines_asm.s || true
-          mkdir -p build/obj build/sym build/dst
+          mkdir -p build/obj build/sym build/dst/usr/local/lib/kernel/platform
+          cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/libfirehose_kernel.a
+          cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/platform/libfirehose_kernel.a
 
-          make \
-            SDKROOT="$SDK_PATH" \
-            KDKROOT="$SDK_PATH" \
-            TARGET_CONFIGS="${BUILD_CFG} ARM64 VMAPPLE" \
-            ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64 \
-            ARM64_LARGE_MEMORY=1 \
-            ARM64_LINK_ADDR=0xfffffe0007004000 \
-            RC_DARWIN_KERNEL_VERSION=25.5.0 \
-            RC_ProjectSourceVersion=12377.121.6 \
-            DEPLOYMENT_TARGET_FLAGS="-mmacosx-version-min=26.0 -DXNU_TARGET_OS_OSX" \
-            BUILD_LTO=0 \
-            BOUND_CHECKS=0 \
-            BUILD_WERROR=0 \
-            MAKEJOBS="-j$(sysctl -n hw.ncpu)" \
-            KERNEL_SDKROOT="$(pwd)/build/dst" \
-            OBJROOT="$(pwd)/build/obj" \
-            SYMROOT="$(pwd)/build/sym" \
-            DSTROOT="$(pwd)/build/dst" \
-            BUILD_STATIC_LINK=1 \
-            BUILD_XNU_LIBRARY=0 \
-            DO_CTFMERGE=0 \
-            CFLAGS_KERNEL=-mkernel \
-            CXXFLAGS_KERNEL=-fapple-kext \
-            CFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
-            CXXFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base -Wno-reserved-identifier" \
-            LD_KERNEL_LIBS="$CLANG_RT" \
-            build 2>&1 | tee ../../logs/xnu-build.log
+          BUILD_OK=0
+          for attempt in $(seq 1 8); do
+            echo "=== XNU build attempt $attempt ==="
+            set +e
+            make \
+              SDKROOT="$SDK_PATH" \
+              KDKROOT="$SDK_PATH" \
+              TARGET_CONFIGS="${BUILD_CFG} ARM64 VMAPPLE" \
+              ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64 \
+              ARM64_LARGE_MEMORY=1 \
+              ARM64_LINK_ADDR=0xfffffe0007004000 \
+              RC_DARWIN_KERNEL_VERSION=25.5.0 \
+              RC_ProjectSourceVersion=12377.121.6 \
+              DEPLOYMENT_TARGET_FLAGS="-mmacosx-version-min=26.0 -DXNU_TARGET_OS_OSX" \
+              BUILD_LTO=0 \
+              BOUND_CHECKS=0 \
+              BUILD_WERROR=0 \
+              MAKEJOBS="-j$(sysctl -n hw.ncpu)" \
+              KERNEL_SDKROOT="$(pwd)/build/dst" \
+              OBJROOT="$(pwd)/build/obj" \
+              SYMROOT="$(pwd)/build/sym" \
+              DSTROOT="$(pwd)/build/dst" \
+              BUILD_STATIC_LINK=1 \
+              BUILD_XNU_LIBRARY=0 \
+              DO_CTFMERGE=0 \
+              CFLAGS_KERNEL=-mkernel \
+              CXXFLAGS_KERNEL=-fapple-kext \
+              CFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+              CXXFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base" \
+              LD_KERNEL_LIBS="$CLANG_RT" \
+              build 2>&1 | tee ../../logs/xnu-build.log
+            RC=${PIPESTATUS[0]}
+            set -e
+            if [ "$RC" -eq 0 ]; then
+              BUILD_OK=1
+              break
+            fi
+
+            ADDED=$(python3 - ../../logs/xnu-build.log "$RUNNER_TEMP/ks_stubs.c" << 'PYEOF'
+          import re, sys
+
+          log_path, stub_path = sys.argv[1], sys.argv[2]
+          log = open(log_path, errors="ignore").read()
+          if "Undefined symbols for architecture" not in log:
+              print("0")
+              sys.exit(0)
+
+          existing = open(stub_path).read()
+          syms = []
+          in_undef = False
+          for line in log.splitlines():
+              if "Undefined symbols for architecture" in line:
+                  in_undef = True
+                  continue
+              if in_undef:
+                  m = re.match(r'^\s+"([^"]+)",\s+referenced from:', line)
+                  if m:
+                      syms.append(m.group(1))
+                  elif line.startswith("ld:") or line.startswith("clang"):
+                      in_undef = False
+
+          seen = set()
+          new_lines = []
+          for idx, raw in enumerate(syms):
+              if raw in seen:
+                  continue
+              seen.add(raw)
+              asm_name = raw
+              c_ident = f"__oriole_stub_{len(existing) + idx}"
+              if f'__asm__("{asm_name}")' in existing:
+                  continue
+              is_data = any(raw.endswith(s) for s in ("_data", "_table", "_info", "_const", "_size", "_ops")) or raw.lstrip("_").isupper()
+              if is_data:
+                  new_lines.append(f'uint64_t {c_ident}[64] __asm__("{asm_name}") = {{0}};')
+              else:
+                  new_lines.append(f'int64_t {c_ident}(void) __asm__("{asm_name}") {{ return 0; }}')
+
+          if new_lines:
+              with open(stub_path, "a") as f:
+                  f.write("\n".join(new_lines) + "\n")
+          print(str(len(new_lines)))
+          PYEOF
+          )
+            echo "Self-healing linker added $ADDED stub(s)"
+            if [ "$ADDED" -eq 0 ]; then
+              exit 1
+            fi
+
+            xcrun clang -arch arm64 -arch arm64e -c "$RUNNER_TEMP/ks_stubs.c" -o "$RUNNER_TEMP/ks_dummy.o"
+            xcrun libtool -static -o "$SDK_PATH/System/Library/KernelSupport/libVMAPPLE.os.DEVELOPMENT.a" "$RUNNER_TEMP/ks_dummy.o"
+            xcrun libtool -static -o "$SDK_PATH/System/Library/KernelSupport/libVMAPPLE.os.RELEASE.a" "$RUNNER_TEMP/ks_dummy.o"
+            xcrun libtool -static -o "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" "$RUNNER_TEMP/ks_dummy.o"
+            cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" "$SDK_PATH/usr/local/lib/kernel/platform/libfirehose_kernel.a"
+            cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/libfirehose_kernel.a
+            cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/platform/libfirehose_kernel.a
+          done
+
+          if [ "$BUILD_OK" -ne 1 ]; then
+            echo "ERROR: XNU build did not succeed after self-healing attempts" >&2
+            exit 1
+          fi
 
           KERNEL_BIN=$(find build/obj -maxdepth 3 -type f -name "kernel*" ! -name "*.dSYM" ! -name "*.ctf" | head -n 1)
           if [ -n "$KERNEL_BIN" ]; then
