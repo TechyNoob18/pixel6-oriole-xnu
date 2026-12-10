@@ -303,6 +303,13 @@ jobs:
           #ifndef FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES
           #define FIREHOSE_BUFFER_KERNEL_DEFAULT_IO_PAGES 4
           #endif
+          #ifndef FIREHOSE_BUFFER_KERNEL_CHUNK_COUNT
+          #define FIREHOSE_BUFFER_KERNEL_CHUNK_COUNT 16
+          #endif
+          struct firehose_buffer_range_s {
+            uint16_t fbr_offset;
+            uint16_t fbr_length;
+          };
           static inline bool __firehose_kernel_configuration_valid(uint8_t chunk_count, uint8_t io_pages) {
             (void)chunk_count; (void)io_pages;
             return true;
@@ -311,9 +318,9 @@ jobs:
             (void)size;
             return NULL;
           }
-          static inline void __firehose_merge_updates(firehose_buffer_t fb, uint64_t unique_pid, ...) {
-            (void)fb; (void)unique_pid;
-          }
+          #define __firehose_merge_updates(...) ((void)0)
+          #define __firehose_buffer_tracepoint_reserve(...) ((firehose_tracepoint_t)NULL)
+          #define __firehose_buffer_tracepoint_flush(...) ((void)0)
           H_EOF
 
           ln -sfn "$INC_DIR/TrustCache" "$KINC_DIR/TrustCache"
