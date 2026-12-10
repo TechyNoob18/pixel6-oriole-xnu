@@ -338,12 +338,12 @@ jobs:
             cp "$INC_DIR/arm64/tunables/tunables.s" "$KINC_DIR/arm64/tunables/tunables.s"
           fi
 
-          mkdir -p "$WRITABLE_SDK/System/Library/KernelSupport"
+          mkdir -p "$WRITABLE_SDK/System/Library/KernelSupport" "$WRITABLE_SDK/usr/local/lib/kernel/platform"
           echo 'int __oriole_ks_dummy = 0;' | xcrun clang -arch arm64 -arch arm64e -c -x c - -o "$RUNNER_TEMP/ks_dummy.o"
           xcrun libtool -static -o "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.DEVELOPMENT.a" "$RUNNER_TEMP/ks_dummy.o"
           xcrun libtool -static -o "$WRITABLE_SDK/System/Library/KernelSupport/libVMAPPLE.os.RELEASE.a" "$RUNNER_TEMP/ks_dummy.o"
-            mkdir -p "$WRITABLE_SDK/usr/local/lib/kernel"
-            xcrun libtool -static -o "$WRITABLE_SDK/usr/local/lib/kernel/libfirehose_kernel.a" "$RUNNER_TEMP/ks_dummy.o"
+          xcrun libtool -static -o "$WRITABLE_SDK/usr/local/lib/kernel/libfirehose_kernel.a" "$RUNNER_TEMP/ks_dummy.o"
+          cp "$WRITABLE_SDK/usr/local/lib/kernel/libfirehose_kernel.a" "$WRITABLE_SDK/usr/local/lib/kernel/platform/libfirehose_kernel.a"
 
           echo "SDKROOT=$WRITABLE_SDK" >> "$GITHUB_ENV"
 
