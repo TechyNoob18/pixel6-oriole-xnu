@@ -354,6 +354,7 @@ jobs:
             printf '.macro APPLY_TUNABLES reg0, reg1, reg2\n.endm\n' > osfmk/arm64/tunables/tunables.s
           fi
           sed -i '' 's/#error "Expecting CAS implementation of os_atomic_rmw_loop()"/\/\* allow arm64 LL\/SC \*\//' osfmk/kern/sched_clutch.c || true
+          sed -i '' -e 's/mrs[[:space:]]\{1,\}\(x[0-9]\{1,\}\),[[:space:]]*CPU_OVRD/mov \1, #0/g' -e 's/msr[[:space:]]\{1,\}CPU_OVRD,[[:space:]]*x[0-9]\{1,\}/nop/g' osfmk/arm64/machine_routines_asm.s || true
           mkdir -p build/obj build/sym build/dst
 
           make \
