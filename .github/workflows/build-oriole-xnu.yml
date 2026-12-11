@@ -478,6 +478,14 @@ jobs:
                   'LEXT(LowExceptionVectorBase)\n\t/* EL1 SP 0 */\n\tb\t\tL_oriole_early_exc',
                   1
               )
+              # The akita patch rewrites every low-vector 'b .' entry into a
+              # SHENG_LOW_VECTOR macro invocation, so no literal 'b .' survives for
+              # the substitution below. Retarget the !SHENG definition as well,
+              # otherwise the red-bar handler is emitted but never referenced.
+              st = st.replace(
+                  '#define SHENG_LOW_VECTOR b .',
+                  '#define SHENG_LOW_VECTOR b L_oriole_early_exc'
+              )
               # Replace remaining 'b .' inside LowExceptionVectorBase (before .align 12, 0)
               low_idx = st.find('LEXT(LowExceptionVectorBase)')
               end_idx = st.find('\t.align 12, 0', low_idx)
@@ -505,8 +513,16 @@ jobs:
           \tb\t\tL_oriole_exc_hang
           """
                   st = st[:low_idx] + vec_block + exc_handler + st[end_idx:]
+              # Fail loudly instead of silently shipping an unpatched kernel.
+              assert 'L_oriole_early_exc:' in st, 'red-bar handler was not emitted'
+              assert st.count('L_oriole_early_exc') >= 2, \
+                  'no low exception vector references the red-bar handler'
+              assert not re.search(r'^\s*msr\s+OSLAR_EL1', st, re.MULTILINE), \
+                  'trapping OSLAR_EL1 write is still active'
+              assert 'VBAR_EL1, x28' in st, 'deferred KVA VBAR_EL1 write is missing'
               st_path.write_text(st)
               print("Patched osfmk/arm64/start.s")
+              print(f"  red-bar vector references: {st.count('L_oriole_early_exc') - 1}")
           PATCH_EOF
           mkdir -p build/obj build/sym build/dst/usr/local/lib/kernel/platform
           cp "$SDK_PATH/usr/local/lib/kernel/libfirehose_kernel.a" build/dst/usr/local/lib/kernel/libfirehose_kernel.a
