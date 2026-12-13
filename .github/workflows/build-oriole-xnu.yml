@@ -372,6 +372,12 @@ jobs:
           from pathlib import Path
           import re
 
+          # The akita patch (Pixel 8a/akita) adds pexpert/arm/pe_sheng_log.h with the retained
+          # framebuffer console (sheng_log_begin, sheng_native_log_panel, sheng_log_putc). It is
+          # gated behind ARM64_BOARD_CONFIG_SHENG, which Pixel 6/oriole does not define; when the
+          # patch applied, integrate it unconditionally so the DECON framebuffer console works on oriole.
+          sheng_available = Path("pexpert/arm/pe_sheng_log.h").exists()
+
           # 1. Patch osfmk/console/video_console.c for Pixel 6 DECON (0x1C300030 = 0x3061)
           vc_path = Path("osfmk/console/video_console.c")
           vc = vc_path.read_text()
@@ -393,15 +399,33 @@ jobs:
               }
           }
           """
+              if sheng_available:
+                  hook += ("\nextern void sheng_log_putc(char);\n"
+                           "extern volatile uint64_t sheng_panel_ready;\n"
+                           "extern volatile uint64_t sheng_status_pixels;\n")
               vc = vc.replace("#include <console/video_console.h>", "#include <console/video_console.h>\n" + hook, 1)
               marker = "vcputc_options("
               if marker in vc:
                   head, tail = vc.split(marker, 1)
+                  if sheng_available:
+                      # Ungated for oriole (akita gates this behind #if SHENG / akita-only ADT):
+                      # retain every character in the sheng retained log, draw it through the
+                      # native panel, and flush the DECON display on character/newline output;
+                      # when the panel owns the framebuffer, skip the graphics-console renderer.
+                      tail = tail.replace(
+                          "if (gc_initialized && gc_enabled) {",
+                          "sheng_log_putc(c);\n\toriole_decon_flush();\n\tif (sheng_panel_ready || sheng_status_pixels) return;\n\tif (gc_initialized && gc_enabled) {",
+                          1
+                      )
+                  else:
+                      # Fallback when the akita patch did not apply: keep the DECON flush on
+                      # newline inside the akita-inserted early-return (if any).
+                      tail = tail.replace(
+                          "if (sheng_panel_ready || sheng_status_pixels) return;",
+                          "if (sheng_panel_ready || sheng_status_pixels) { if (c == '\\n') { oriole_decon_flush(); } return; }",
+                          1
+                      )
                   tail = tail.replace(
-                      "if (sheng_panel_ready || sheng_status_pixels) return;",
-                      "if (sheng_panel_ready || sheng_status_pixels) { if (c == '\\n') { oriole_decon_flush(); } return; }",
-                      1
-                  ).replace(
                       "VCPUTC_LOCK_LOCK();",
                       "VCPUTC_LOCK_LOCK();\n\t\tbool __oriole_nl = (c == '\\n');",
                       1
@@ -452,6 +476,55 @@ jobs:
               )
               ai_path.write_text(ai)
               print("Patched osfmk/arm/arm_init.c")
+
+          # 2b. Integrate the akita patch's retained framebuffer console (sheng_log_begin,
+          #     sheng_native_log_panel, sheng_log_putc) for Pixel 6: the akita patch gates
+          #     these behind #if SHENG (ARM64_BOARD_CONFIG_SHENG, Pixel 8a/akita only); enable
+          #     them unconditionally for oriole so no akita-only ADT property is required.
+          if sheng_available:
+              ai = ai_path.read_text()
+              if "#include <pexpert/arm/pe_sheng_log.h>" not in ai:
+                  anchor = None
+                  for cand in ("#include <pexpert/arm64/boot.h>",
+                               "extern void oriole_decon_init(vm_offset_t decon_virt);",
+                               "#include <pexpert/pexpert.h>"):
+                      if cand in ai:
+                          anchor = cand
+                          break
+                  if anchor is not None:
+                      ai = ai.replace(anchor, anchor + "\n#include <pexpert/arm/pe_sheng_log.h>", 1)
+                  else:
+                      print("WARNING: no include anchor found for pe_sheng_log.h in arm_init.c")
+                  # The akita header chain redefines memset/memcpy/strlen/assert as small
+                  # static equivalents while qrcodegen.h is processed; restore the library
+                  # names for the rest of arm_init.c.
+                  ai = ai.replace("#include <pexpert/arm/pe_sheng_log.h>\n",
+                                  "#include <pexpert/arm/pe_sheng_log.h>\n"
+                                  "#undef memset\n#undef memcpy\n#undef memmove\n#undef strlen\n#undef strchr\n"
+                                  "#undef abs\n#undef labs\n#pragma pop_macro(\"assert\")\n", 1)
+              call_b = "\tsheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n"
+              body_b = "sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);"
+              # Ungate the akita-inserted calls: the #if SHENG / #endif lines (and the
+              # call lines) may be column-0 or tab-indented to any depth depending on how
+              # the akita patch applied them, so match with flexible leading whitespace.
+              pat_b = re.compile(
+                  r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_b) + r'\n[ \t]*SHENG_C_TRACE\(2\);\n[ \t]*#endif\n'
+              )
+              if pat_b.search(ai):
+                  ai = pat_b.sub(call_b, ai, count=1)                      # ungate the akita-inserted call
+              elif call_b not in ai:
+                  ai = ai.replace("\tPE_create_console();", call_b + "\tPE_create_console();", 1)
+              call_p = "\tsheng_native_log_panel(args);\n"
+              body_p = "sheng_native_log_panel(args);"
+              pat_p = re.compile(
+                  r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_p) + r'\n[ \t]*#endif\n'
+              )
+              if pat_p.search(ai):
+                  ai = pat_p.sub(call_p, ai, count=1)                      # ungate the akita-inserted call
+              elif call_p not in ai:
+                  ai = ai.replace("\tPE_create_console();\n", "\tPE_create_console();\n" + call_p, 1)
+              ai_path.write_text(ai)
+              print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel for oriole")
 
           # 3. Patch osfmk/arm64/start.s: draw a thin yellow bar at start_first_cpu BEFORE MMU is enabled
           st_path = Path("osfmk/arm64/start.s")
