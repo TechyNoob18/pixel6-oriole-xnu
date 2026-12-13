@@ -411,6 +411,15 @@ jobs:
                   __asm__ volatile("dsb sy" ::: "memory");
               }
           }
+          void oriole_decon_draw_bar(vm_offset_t fb_kva, uint32_t color, unsigned start_row, unsigned end_row, unsigned row_bytes, unsigned width) {
+              if (!fb_kva) return;
+              for (unsigned row = start_row; row < end_row; row++) {
+                  volatile uint32_t *p = (volatile uint32_t *)(fb_kva + row * row_bytes);
+                  for (unsigned x = 0; x < width; x++) {
+                      p[x] = color;
+                  }
+              }
+          }
           """
               if sheng_available:
                   hook += ("\nextern void sheng_log_putc(char);\n"
@@ -469,26 +478,45 @@ jobs:
                   panel_path.write_text(panel)
                   print("Patched pexpert/arm/pe_sheng_panel.h with oriole_decon_flush")
 
-          # 2. Patch osfmk/arm/arm_init.c: ONLY call ml_io_map AFTER arm_vm_init (MMU is already ON in arm_init!)
+          # 2. Patch osfmk/arm/arm_init.c: KVA breadcrumbs around arm_vm_init and PE_init_platform
           ai_path = Path("osfmk/arm/arm_init.c")
           ai = ai_path.read_text()
-          if "oriole_decon_init" not in ai:
+          if "oriole_decon_draw_bar" not in ai:
               decl = """
           extern void oriole_decon_init(vm_offset_t decon_virt);
+          extern void oriole_decon_flush(void);
+          extern void oriole_decon_draw_bar(vm_offset_t fb_kva, uint32_t color, unsigned start_row, unsigned end_row, unsigned row_bytes, unsigned width);
           """
               ai = ai.replace("#include <pexpert/arm64/boot.h>", "#include <pexpert/arm64/boot.h>\n" + decl, 1)
+
+              # 2a. Right after arm_vm_init(): map fb_kva + decon_kva, draw cyan bar (rows 16..23) + flush DECON
               ai = ai.replace(
-                  "PE_create_console();",
-                  "oriole_decon_init(ml_io_map(0x1C300000ULL, 0x1000ULL));\n\tPE_create_console();",
+                  "arm_vm_init(xmaxmem, args);",
+                  "arm_vm_init(xmaxmem, args);\n/* Oriole: framebuffer + DECON breadcrumbs right after MMU enable */\n{\n    vm_offset_t __oriole_fb_kva = ml_io_map(args->Video.v_baseAddr, args->Video.v_rowBytes * args->Video.v_height);\n    vm_offset_t __oriole_decon_kva = ml_io_map(0x1C300000ULL, 0x1000ULL);\n    if (__oriole_decon_kva) oriole_decon_init(__oriole_decon_kva);\n    if (__oriole_fb_kva && __oriole_decon_kva) {\n        oriole_decon_draw_bar(__oriole_fb_kva, 0x00FFFFFFu, 16, 24, args->Video.v_rowBytes, args->Video.v_width); /* cyan rows 16..23 */\n        oriole_decon_flush();\n    }\n}",
                   1
               )
+
+              # 2b. Before PE_init_platform(): sheng_log_begin + sheng_native_log_panel (fb_kva already mapped above)
+              ai = ai.replace(
+                  "PE_init_platform(FALSE, args); /* Get platform expert set up */",
+                  "/* Oriole: sheng log panel bound before PE_init_platform */\n#if SHENG\n    sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n    sheng_native_log_panel(args);\n#endif\nPE_init_platform(FALSE, args); /* Get platform expert set up */",
+                  1
+              )
+
+              # 2c. After PE_init_platform() returns: draw green bar (rows 24..31) + flush DECON
+              ai = ai.replace(
+                  "PE_init_platform(FALSE, args); /* Get platform expert set up */",
+                  "PE_init_platform(FALSE, args); /* Get platform expert set up */\n/* Oriole: green bar after PE_init_platform returns */\n{\n    vm_offset_t __oriole_fb_kva = ml_io_map(args->Video.v_baseAddr, args->Video.v_rowBytes * args->Video.v_height);\n    if (__oriole_fb_kva) {\n        oriole_decon_draw_bar(__oriole_fb_kva, 0x00FF0000u, 24, 32, args->Video.v_rowBytes, args->Video.v_width); /* green rows 24..31 */\n        oriole_decon_flush();\n    }\n}",
+                  1
+              )
+
               # Ensure video console stays enabled even if serial=3 is passed
               ai = ai.replace(
                   "(void)switch_to_serial_console();",
                   "/* keep video console active on oriole */"
               )
               ai_path.write_text(ai)
-              print("Patched osfmk/arm/arm_init.c")
+              print("Patched osfmk/arm/arm_init.c: KVA breadcrumbs (cyan after arm_vm_init, sheng before PE_init_platform, green after PE_init_platform)")
 
           # 2b. Integrate the akita patch's retained framebuffer console (sheng_log_begin,
           #     sheng_native_log_panel, sheng_log_putc, sheng_vm_trace_remap) for Pixel 6:
@@ -541,9 +569,10 @@ jobs:
                       r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_p) + r'\n[ \t]*#endif\n'
                   )
                   if pat_p.search(ai):
-                      ai = pat_p.sub(call_p, ai, count=1)                      # ungate the akita-inserted call
+                      # Already called before PE_init_platform; replace the post-PE_create_console occurrence with a comment
+                      ai = pat_p.sub("\t// sheng_native_log_panel already called before PE_init_platform\n", ai, count=1)
                   elif call_p not in ai:
-                      ai = ai.replace("\tPE_create_console();\n", "\tPE_create_console();\n" + call_p, 1)
+                      ai = ai.replace("\tPE_create_console();\n", "\t// sheng_native_log_panel called before PE_init_platform\n", 1)
                   # Also ungate sheng_log_status calls around PE_create_console
                   for status_call in ('sheng_log_status("PE_create_console enter");',
                                        'sheng_log_status("PE_create_console returned");'):
@@ -650,11 +679,11 @@ jobs:
                   vec_block = re.sub(r'\tb\t+\.', '\tb\t\tL_oriole_early_exc', vec_block)
                   exc_handler = """
           L_oriole_early_exc:
-          \tmovz\tx9, #0x0E00
-          \tmovk\tx9, #0xFAC1, lsl #16
-          \tmovz\tw10, #0x0000
-          \tmovk\tw10, #0xFFFF, lsl #16
-          \tmovz\tx11, #8640
+          \tmovz\tx9, #0x8700
+          \tmovk\tx9, #0xFAC0, lsl #16        ; 0xFAC08700 = row 8 offset (8 * 4320)
+          \tmovz\tw10, #0x00FF
+          \tmovk\tw10, #0xFF00, lsl #16        ; 0xFF0000FF = magenta
+          \tmovz\tx11, #8640                   ; 8 rows x 1080 pixels
           L_oriole_exc_px:
           \tstr\tw10, [x9], #4
           \tsubs\tx11, x11, #1
