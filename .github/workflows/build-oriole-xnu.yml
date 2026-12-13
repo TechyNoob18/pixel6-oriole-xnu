@@ -555,9 +555,9 @@ jobs:
                   # Ungate the function definitions: sheng_vm_trace_remap and sheng_native_log_panel
                   # are defined as static inside #if SHENG blocks by the akita patch.
                   # Use a preprocessor-aware approach: replace #if SHENG with #if 1
-                  # (so sheng code compiles), and remove only the #else/#endif lines
-                  # that close SHENG conditionals. This preserves existing non-SHENG
-                  # conditionals like #ifdef APPLETYPHOON, #if __arm64__, etc.
+                  # (so sheng code compiles), keep matching #endif lines, but skip
+                  # #else branches and their content. This preserves existing
+                  # non-SHENG conditionals like #ifdef APPLETYPHOON, #if __arm64__.
                   lines = ai.split('\n')
                   result = []
                   sheng_depth = 0
@@ -575,6 +575,7 @@ jobs:
                           if stripped == '#endif':
                               sheng_depth -= 1
                               skip_else = False
+                              result.append(line)
                               continue
                           if skip_else:
                               continue
