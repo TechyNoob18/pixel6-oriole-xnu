@@ -554,18 +554,29 @@ jobs:
                           ai = pat.sub('\t' + status_call + '\n', ai, count=1)
                   # Ungate the function definitions: sheng_vm_trace_remap and sheng_native_log_panel
                   # are defined as static inside #if SHENG blocks by the akita patch.
-                  for fn_def in ('static void\nsheng_vm_trace_remap(void)', 'static void\nsheng_native_log_panel(const boot_args *args)'):
-                      pat = re.compile(
-                          r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(fn_def) + r'\n'
-                      )
-                      if pat.search(ai):
-                          ai = pat.sub('\t' + fn_def + '\n', ai, count=1)
-                      # Also handle case where #endif is on the same indentation
-                      pat2 = re.compile(
-                          r'(?m)^[ \t]*#if SHENG\n(?:[ \t]*\n)?[ \t]*' + re.escape(fn_def)
-                      )
-                      if pat2.search(ai):
-                          ai = pat2.sub('\t' + fn_def, ai, count=1)
+                  # The patch wraps them (and macro definitions) in #if SHENG ... #else ... #endif.
+                  # Strategy: for #if SHENG ... #else ... #endif blocks, keep only the #if branch
+                  # (removes #if SHENG, #else, #endif lines and discards #else branch).
+                  # For bare #if SHENG ... #endif blocks, just remove the guard lines.
+                  # This makes all sheng code compile unconditionally for oriole.
+                  # Step 1: #if SHENG ... #else ... #endif -> keep #if branch only
+                  ai = re.sub(
+                      r'(?m)^[ \t]*#if SHENG\s*\n(.*?)^[ \t]*#else\s*\n(.*?)^[ \t]*#endif\s*\n',
+                      r'\1',
+                      ai,
+                      flags=re.DOTALL
+                  )
+                  # Step 2: remaining #if SHENG ... #endif -> remove guards
+                  ai = re.sub(
+                      r'(?m)^[ \t]*#if SHENG\s*\n(.*?)^[ \t]*#endif\s*\n',
+                      r'\1',
+                      ai,
+                      flags=re.DOTALL
+                  )
+                  # Step 3: any leftover bare guard lines
+                  ai = re.sub(r'(?m)^[ \t]*#if SHENG\s*\n', '', ai)
+                  ai = re.sub(r'(?m)^[ \t]*#else\s*\n', '', ai)
+                  ai = re.sub(r'(?m)^[ \t]*#endif\s*\n', '', ai)
                   ai_path.write_text(ai)
                   print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel / sheng_vm_trace_remap for oriole")
 
