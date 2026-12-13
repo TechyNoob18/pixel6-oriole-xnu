@@ -491,9 +491,10 @@ jobs:
               print("Patched osfmk/arm/arm_init.c")
 
           # 2b. Integrate the akita patch's retained framebuffer console (sheng_log_begin,
-          #     sheng_native_log_panel, sheng_log_putc) for Pixel 6: the akita patch gates
-          #     these behind #if SHENG (ARM64_BOARD_CONFIG_SHENG, Pixel 8a/akita only); enable
-          #     them unconditionally for oriole so no akita-only ADT property is required.
+          #     sheng_native_log_panel, sheng_log_putc, sheng_vm_trace_remap) for Pixel 6:
+          #     the akita patch gates these behind #if SHENG (ARM64_BOARD_CONFIG_SHENG,
+          #     Pixel 8a/akita only); enable them unconditionally for oriole so no
+          #     akita-only ADT property is required.
           if sheng_available:
               # Belt-and-suspenders: the header must exist right now for the #include to
               # resolve at compile time. If it's missing (e.g. akita patch didn't create it),
@@ -522,11 +523,11 @@ jobs:
                                       '#include "../../pexpert/arm/pe_sheng_log.h"\n'
                                       "#undef memset\n#undef memcpy\n#undef memmove\n#undef strlen\n#undef strchr\n"
                                       "#undef abs\n#undef labs\n#pragma pop_macro(\"assert\")\n", 1)
-                  call_b = "\tsheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n"
-                  body_b = "sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);"
                   # Ungate the akita-inserted calls: the #if SHENG / #endif lines (and the
                   # call lines) may be column-0 or tab-indented to any depth depending on how
                   # the akita patch applied them, so match with flexible leading whitespace.
+                  call_b = "\tsheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n"
+                  body_b = "sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);"
                   pat_b = re.compile(
                       r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_b) + r'\n[ \t]*SHENG_C_TRACE\(2\);\n[ \t]*#endif\n'
                   )
@@ -543,8 +544,30 @@ jobs:
                       ai = pat_p.sub(call_p, ai, count=1)                      # ungate the akita-inserted call
                   elif call_p not in ai:
                       ai = ai.replace("\tPE_create_console();\n", "\tPE_create_console();\n" + call_p, 1)
+                  # Also ungate sheng_log_status calls around PE_create_console
+                  for status_call in ('sheng_log_status("PE_create_console enter");',
+                                       'sheng_log_status("PE_create_console returned");'):
+                      pat = re.compile(
+                          r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(status_call) + r'\n[ \t]*#endif\n'
+                      )
+                      if pat.search(ai):
+                          ai = pat.sub('\t' + status_call + '\n', ai, count=1)
+                  # Ungate the function definitions: sheng_vm_trace_remap and sheng_native_log_panel
+                  # are defined as static inside #if SHENG blocks by the akita patch.
+                  for fn_def in ('static void\nsheng_vm_trace_remap(void)', 'static void\nsheng_native_log_panel(const boot_args *args)'):
+                      pat = re.compile(
+                          r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(fn_def) + r'\n'
+                      )
+                      if pat.search(ai):
+                          ai = pat.sub('\t' + fn_def + '\n', ai, count=1)
+                      # Also handle case where #endif is on the same indentation
+                      pat2 = re.compile(
+                          r'(?m)^[ \t]*#if SHENG\n(?:[ \t]*\n)?[ \t]*' + re.escape(fn_def)
+                      )
+                      if pat2.search(ai):
+                          ai = pat2.sub('\t' + fn_def, ai, count=1)
                   ai_path.write_text(ai)
-                  print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel for oriole")
+                  print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel / sheng_vm_trace_remap for oriole")
 
           # 3. Patch osfmk/arm64/start.s: draw a thin yellow bar at start_first_cpu BEFORE MMU is enabled
           st_path = Path("osfmk/arm64/start.s")
