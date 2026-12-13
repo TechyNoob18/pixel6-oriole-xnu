@@ -554,29 +554,34 @@ jobs:
                           ai = pat.sub('\t' + status_call + '\n', ai, count=1)
                   # Ungate the function definitions: sheng_vm_trace_remap and sheng_native_log_panel
                   # are defined as static inside #if SHENG blocks by the akita patch.
-                  # The patch wraps them (and macro definitions) in #if SHENG ... #else ... #endif.
-                  # Strategy: for #if SHENG ... #else ... #endif blocks, keep only the #if branch
-                  # (removes #if SHENG, #else, #endif lines and discards #else branch).
-                  # For bare #if SHENG ... #endif blocks, just remove the guard lines.
-                  # This makes all sheng code compile unconditionally for oriole.
-                  # Step 1: #if SHENG ... #else ... #endif -> keep #if branch only
-                  ai = re.sub(
-                      r'(?m)^[ \t]*#if SHENG\s*\n(.*?)^[ \t]*#else\s*\n(.*?)^[ \t]*#endif\s*\n',
-                      r'\1',
-                      ai,
-                      flags=re.DOTALL
-                  )
-                  # Step 2: remaining #if SHENG ... #endif -> remove guards
-                  ai = re.sub(
-                      r'(?m)^[ \t]*#if SHENG\s*\n(.*?)^[ \t]*#endif\s*\n',
-                      r'\1',
-                      ai,
-                      flags=re.DOTALL
-                  )
-                  # Step 3: any leftover bare guard lines
-                  ai = re.sub(r'(?m)^[ \t]*#if SHENG\s*\n', '', ai)
-                  ai = re.sub(r'(?m)^[ \t]*#else\s*\n', '', ai)
-                  ai = re.sub(r'(?m)^[ \t]*#endif\s*\n', '', ai)
+                  # Use a preprocessor-aware approach: replace #if SHENG with #if 1
+                  # (so sheng code compiles), and remove only the #else/#endif lines
+                  # that close SHENG conditionals. This preserves existing non-SHENG
+                  # conditionals like #ifdef APPLETYPHOON, #if __arm64__, etc.
+                  lines = ai.split('\n')
+                  result = []
+                  sheng_depth = 0
+                  skip_else = False
+                  for line in lines:
+                      stripped = line.strip()
+                      if stripped == '#if SHENG' or stripped.startswith('#if SHENG '):
+                          sheng_depth += 1
+                          result.append(line.replace('#if SHENG', '#if 1', 1))
+                          continue
+                      if sheng_depth > 0:
+                          if stripped == '#else':
+                              skip_else = True
+                              continue
+                          if stripped == '#endif':
+                              sheng_depth -= 1
+                              skip_else = False
+                              continue
+                          if skip_else:
+                              continue
+                          result.append(line)
+                          continue
+                      result.append(line)
+                  ai = '\n'.join(result)
                   ai_path.write_text(ai)
                   print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel / sheng_vm_trace_remap for oriole")
 
