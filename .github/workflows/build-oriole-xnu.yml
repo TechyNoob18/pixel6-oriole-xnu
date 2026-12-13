@@ -503,7 +503,7 @@ jobs:
                   print("WARNING: sheng_available but pexpert/arm/pe_sheng_log.h missing/empty; skipping sheng integration for oriole")
               else:
                   ai = ai_path.read_text()
-                  if "#include "../../pexpert/arm/pe_sheng_log.h"" not in ai:
+                  if '#include "../../pexpert/arm/pe_sheng_log.h"' not in ai:
                       anchor = None
                       for cand in ("#include <pexpert/arm64/boot.h>",
                                    "extern void oriole_decon_init(vm_offset_t decon_virt);",
@@ -512,14 +512,14 @@ jobs:
                               anchor = cand
                               break
                       if anchor is not None:
-                          ai = ai.replace(anchor, anchor + "\n#include "../../pexpert/arm/pe_sheng_log.h"", 1)
+                          ai = ai.replace(anchor, anchor + "\n#include \"../../pexpert/arm/pe_sheng_log.h\"", 1)
                       else:
                           print("WARNING: no include anchor found for pe_sheng_log.h in arm_init.c")
                       # The akita header chain redefines memset/memcpy/strlen/assert as small
                       # static equivalents while qrcodegen.h is processed; restore the library
                       # names for the rest of arm_init.c.
-                      ai = ai.replace("#include "../../pexpert/arm/pe_sheng_log.h"\n",
-                                      "#include "../../pexpert/arm/pe_sheng_log.h"\n"
+                      ai = ai.replace('#include "../../pexpert/arm/pe_sheng_log.h"\n',
+                                      '#include "../../pexpert/arm/pe_sheng_log.h"\n'
                                       "#undef memset\n#undef memcpy\n#undef memmove\n#undef strlen\n#undef strchr\n"
                                       "#undef abs\n#undef labs\n#pragma pop_macro(\"assert\")\n", 1)
                   call_b = "\tsheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n"
