@@ -623,6 +623,8 @@ jobs:
           // oriole_start_banner: MMU is OFF here, x0 = physical boot_args *
           \tldr\tx9, [x0, #40]
           \tcbz\tx9, L_oriole_skip_banner
+          \tmov\tx14, x9               ; save v_baseAddr for row offsets
+          ; Yellow bar (rows 0-7)
           \tmovz\tw10, #0xFF00
           \tmovk\tw10, #0xFFFF, lsl #16
           \tmovz\tx11, #8640
@@ -630,6 +632,30 @@ jobs:
           \tstr\tw10, [x9], #4
           \tsubs\tx11, x11, #1
           \tb.ne\tL_oriole_px
+          \tdsb\tsy
+          ; Cyan bar (rows 16-23): offset 16*4320 = 0x10E00 from base
+          \tmovz\tx12, #0x0E00
+          \tmovk\tx12, #0x0001, lsl #16   ; x12 = 0x00010E00
+          \tadd\tx13, x14, x12             ; x13 = v_baseAddr + 0x10E00
+          \tmovz\tw10, #0xFFFF
+          \tmovk\tw10, #0x00FF, lsl #16   ; w10 = 0x00FFFFFF = cyan
+          \tmovz\tx11, #8640
+          L_oriole_cyan_px:
+          \tstr\tw10, [x13], #4
+          \tsubs\tx11, x11, #1
+          \tb.ne\tL_oriole_cyan_px
+          \tdsb\tsy
+          ; Green bar (rows 24-31): offset 24*4320 = 0x19680 from base
+          \tmovz\tx12, #0x9680
+          \tmovk\tx12, #0x0001, lsl #16   ; x12 = 0x00019680
+          \tadd\tx13, x14, x12             ; x13 = v_baseAddr + 0x19680
+          \tmovz\tw10, #0x0000
+          \tmovk\tw10, #0x00FF, lsl #16   ; w10 = 0x00FF0000 = green
+          \tmovz\tx11, #8640
+          L_oriole_green_px:
+          \tstr\tw10, [x13], #4
+          \tsubs\tx11, x11, #1
+          \tb.ne\tL_oriole_green_px
           \tdsb\tsy
           \tmovz\tx9, #0x0030
           \tmovk\tx9, #0x1C30, lsl #16
