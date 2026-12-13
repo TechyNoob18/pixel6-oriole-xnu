@@ -379,12 +379,13 @@ jobs:
               hook = """
           static volatile uint32_t *oriole_decon_vintcon0 = NULL;
           void oriole_decon_init(vm_offset_t decon_virt);
+          void oriole_decon_flush(void);
           void oriole_decon_init(vm_offset_t decon_virt) {
               if (decon_virt) {
                   oriole_decon_vintcon0 = (volatile uint32_t *)(decon_virt + 0x30ULL);
               }
           }
-          static inline void oriole_decon_flush(void) {
+          void oriole_decon_flush(void) {
               if (oriole_decon_vintcon0) {
                   __asm__ volatile("dsb sy" ::: "memory");
                   *oriole_decon_vintcon0 = 0x3061U;
@@ -397,6 +398,10 @@ jobs:
               if marker in vc:
                   head, tail = vc.split(marker, 1)
                   tail = tail.replace(
+                      "if (sheng_panel_ready || sheng_status_pixels) return;",
+                      "if (sheng_panel_ready || sheng_status_pixels) { if (c == '\\n') { oriole_decon_flush(); } return; }",
+                      1
+                  ).replace(
                       "VCPUTC_LOCK_LOCK();",
                       "VCPUTC_LOCK_LOCK();\n\t\tbool __oriole_nl = (c == '\\n');",
                       1
@@ -408,6 +413,24 @@ jobs:
                   vc = head + marker + tail
               vc_path.write_text(vc)
               print("Patched osfmk/console/video_console.c")
+
+          # 1b. If pexpert/arm/pe_sheng_panel.h exists (from akita patch), hook oriole_decon_flush on newline/panic
+          panel_path = Path("pexpert/arm/pe_sheng_panel.h")
+          if panel_path.exists():
+              panel = panel_path.read_text()
+              if "oriole_decon_flush" not in panel:
+                  panel = "extern void oriole_decon_flush(void);\n" + panel
+                  panel = panel.replace(
+                      "if (byte == '\\n') { sheng_panel_newline(); return; }",
+                      "if (byte == '\\n') { sheng_panel_newline(); oriole_decon_flush(); return; }",
+                      1
+                  ).replace(
+                      "sheng_qr_draw(sheng_panic_panel.base, sheng_panic_panel.stride, width, height);",
+                      "sheng_qr_draw(sheng_panic_panel.base, sheng_panic_panel.stride, width, height);\n    oriole_decon_flush();",
+                      1
+                  )
+                  panel_path.write_text(panel)
+                  print("Patched pexpert/arm/pe_sheng_panel.h with oriole_decon_flush")
 
           # 2. Patch osfmk/arm/arm_init.c: ONLY call ml_io_map AFTER arm_vm_init (MMU is already ON in arm_init!)
           ai_path = Path("osfmk/arm/arm_init.c")
