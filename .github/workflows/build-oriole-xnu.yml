@@ -482,49 +482,56 @@ jobs:
           #     these behind #if SHENG (ARM64_BOARD_CONFIG_SHENG, Pixel 8a/akita only); enable
           #     them unconditionally for oriole so no akita-only ADT property is required.
           if sheng_available:
-              ai = ai_path.read_text()
-              if "#include <pexpert/arm/pe_sheng_log.h>" not in ai:
-                  anchor = None
-                  for cand in ("#include <pexpert/arm64/boot.h>",
-                               "extern void oriole_decon_init(vm_offset_t decon_virt);",
-                               "#include <pexpert/pexpert.h>"):
-                      if cand in ai:
-                          anchor = cand
-                          break
-                  if anchor is not None:
-                      ai = ai.replace(anchor, anchor + "\n#include <pexpert/arm/pe_sheng_log.h>", 1)
-                  else:
-                      print("WARNING: no include anchor found for pe_sheng_log.h in arm_init.c")
-                  # The akita header chain redefines memset/memcpy/strlen/assert as small
-                  # static equivalents while qrcodegen.h is processed; restore the library
-                  # names for the rest of arm_init.c.
-                  ai = ai.replace("#include <pexpert/arm/pe_sheng_log.h>\n",
-                                  "#include <pexpert/arm/pe_sheng_log.h>\n"
-                                  "#undef memset\n#undef memcpy\n#undef memmove\n#undef strlen\n#undef strchr\n"
-                                  "#undef abs\n#undef labs\n#pragma pop_macro(\"assert\")\n", 1)
-              call_b = "\tsheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n"
-              body_b = "sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);"
-              # Ungate the akita-inserted calls: the #if SHENG / #endif lines (and the
-              # call lines) may be column-0 or tab-indented to any depth depending on how
-              # the akita patch applied them, so match with flexible leading whitespace.
-              pat_b = re.compile(
-                  r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_b) + r'\n[ \t]*SHENG_C_TRACE\(2\);\n[ \t]*#endif\n'
-              )
-              if pat_b.search(ai):
-                  ai = pat_b.sub(call_b, ai, count=1)                      # ungate the akita-inserted call
-              elif call_b not in ai:
-                  ai = ai.replace("\tPE_create_console();", call_b + "\tPE_create_console();", 1)
-              call_p = "\tsheng_native_log_panel(args);\n"
-              body_p = "sheng_native_log_panel(args);"
-              pat_p = re.compile(
-                  r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_p) + r'\n[ \t]*#endif\n'
-              )
-              if pat_p.search(ai):
-                  ai = pat_p.sub(call_p, ai, count=1)                      # ungate the akita-inserted call
-              elif call_p not in ai:
-                  ai = ai.replace("\tPE_create_console();\n", "\tPE_create_console();\n" + call_p, 1)
-              ai_path.write_text(ai)
-              print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel for oriole")
+              # Belt-and-suspenders: the header must exist right now for the #include to
+              # resolve at compile time. If it's missing (e.g. akita patch didn't create it),
+              # skip the sheng integration entirely rather than fatally breaking the build.
+              sheng_header = Path("pexpert/arm/pe_sheng_log.h")
+              if not (sheng_header.exists() and sheng_header.stat().st_size > 0):
+                  print("WARNING: sheng_available but pexpert/arm/pe_sheng_log.h missing/empty; skipping sheng integration for oriole")
+              else:
+                  ai = ai_path.read_text()
+                  if "#include <pexpert/arm/pe_sheng_log.h>" not in ai:
+                      anchor = None
+                      for cand in ("#include <pexpert/arm64/boot.h>",
+                                   "extern void oriole_decon_init(vm_offset_t decon_virt);",
+                                   "#include <pexpert/pexpert.h>"):
+                          if cand in ai:
+                              anchor = cand
+                              break
+                      if anchor is not None:
+                          ai = ai.replace(anchor, anchor + "\n#include <pexpert/arm/pe_sheng_log.h>", 1)
+                      else:
+                          print("WARNING: no include anchor found for pe_sheng_log.h in arm_init.c")
+                      # The akita header chain redefines memset/memcpy/strlen/assert as small
+                      # static equivalents while qrcodegen.h is processed; restore the library
+                      # names for the rest of arm_init.c.
+                      ai = ai.replace("#include <pexpert/arm/pe_sheng_log.h>\n",
+                                      "#include <pexpert/arm/pe_sheng_log.h>\n"
+                                      "#undef memset\n#undef memcpy\n#undef memmove\n#undef strlen\n#undef strchr\n"
+                                      "#undef abs\n#undef labs\n#pragma pop_macro(\"assert\")\n", 1)
+                  call_b = "\tsheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n"
+                  body_b = "sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);"
+                  # Ungate the akita-inserted calls: the #if SHENG / #endif lines (and the
+                  # call lines) may be column-0 or tab-indented to any depth depending on how
+                  # the akita patch applied them, so match with flexible leading whitespace.
+                  pat_b = re.compile(
+                      r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_b) + r'\n[ \t]*SHENG_C_TRACE\(2\);\n[ \t]*#endif\n'
+                  )
+                  if pat_b.search(ai):
+                      ai = pat_b.sub(call_b, ai, count=1)                      # ungate the akita-inserted call
+                  elif call_b not in ai:
+                      ai = ai.replace("\tPE_create_console();", call_b + "\tPE_create_console();", 1)
+                  call_p = "\tsheng_native_log_panel(args);\n"
+                  body_p = "sheng_native_log_panel(args);"
+                  pat_p = re.compile(
+                      r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_p) + r'\n[ \t]*#endif\n'
+                  )
+                  if pat_p.search(ai):
+                      ai = pat_p.sub(call_p, ai, count=1)                      # ungate the akita-inserted call
+                  elif call_p not in ai:
+                      ai = ai.replace("\tPE_create_console();\n", "\tPE_create_console();\n" + call_p, 1)
+                  ai_path.write_text(ai)
+                  print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel for oriole")
 
           # 3. Patch osfmk/arm64/start.s: draw a thin yellow bar at start_first_cpu BEFORE MMU is enabled
           st_path = Path("osfmk/arm64/start.s")
