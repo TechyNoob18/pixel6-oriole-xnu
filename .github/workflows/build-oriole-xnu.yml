@@ -57,8 +57,15 @@ jobs:
               git -C work/macOS-ForSheng apply ../../patches/macOS-ForSheng-ca57db7.patch || true
           fi
           if [ -f patches/xnu-12377.121.6-akita.patch ]; then
-            git -C work/xnu-src apply --check ../../patches/xnu-12377.121.6-akita.patch && \
-              git -C work/xnu-src apply ../../patches/xnu-12377.121.6-akita.patch || true
+            echo "Applying akita patch..."
+            git -C work/xnu-src apply --check ../../patches/xnu-12377.121.6-akita.patch
+            git -C work/xnu-src apply ../../patches/xnu-12377.121.6-akita.patch
+            # Verify the key header was created
+            if [ ! -f work/xnu-src/pexpert/arm/pe_sheng_log.h ]; then
+              echo "ERROR: akita patch applied but pexpert/arm/pe_sheng_log.h not found!"
+              exit 1
+            fi
+            echo "akita patch applied successfully, pe_sheng_log.h verified"
           fi
 
       - name: Prepare writable MacOSX.sdk and availability.pl
