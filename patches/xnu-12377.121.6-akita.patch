@@ -2109,7 +2109,7 @@ index e37762b..6760ba5 100644
  MACHINE_FLAGS_ARM64_T8132 = -DARM64_BOARD_CONFIG_T8132			-mcpu=apple-m4
  MACHINE_FLAGS_ARM64_T8142 = -DARM64_BOARD_CONFIG_T8142 			-mcpu=apple-m4+memtag+predres2
  
-+MACHINE_FLAGS_ARM64_SHENG = -DARM64_BOARD_CONFIG_SHENG -march=armv8.3-a
++MACHINE_FLAGS_ARM64_SHENG = -DARM64_BOARD_CONFIG_SHENG -march=armv8.2-a
 +
  MACHINE_FLAGS_ARM64_VMAPPLE = -DARM64_BOARD_CONFIG_VMAPPLE              -march=armv8.5a+sme2
  
@@ -4377,12 +4377,12 @@ index 6aa6fe4..5860788 100644
  	and		x0, x15, #0xFFFF					// CPU number in Affinity0, cluster ID in Affinity1
  #else
  	and		x0, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
-@@ -239,44 +286,54 @@ LEXT(_start)
+@@ -239,44 +286,74 @@ LEXT(_start)
   * code triggers an exception. This is copied to the second physical page
   * during CPU bootstrap (see cpu.c).
   */
 +#if SHENG
-+#define SHENG_LOW_VECTOR b Lsheng_early_exception
++#define SHENG_LOW_VECTOR b L_oriole_early_exc
 +#else
 +#define SHENG_LOW_VECTOR b .
 +#endif
@@ -4445,6 +4445,26 @@ index 6aa6fe4..5860788 100644
 +#include <arm64/sheng_early_exception.h>
 +	.org EXT(LowExceptionVectorBase) + 4096
 +#endif
++// Oriole: early exception handler draws red/magenta bar instead of hanging silently
++L_oriole_early_exc:
++	movz	x9, #0x0030
++	movk	x9, #0xFAC0, lsl #16		// 0xFAC00000 = framebuffer base
++	movz	w10, #0x00FF
++	movk	w10, #0xFF00, lsl #16		// 0xFF0000FF = magenta/red
++	movz	x11, #8640				// 8 rows x 1080 pixels
++L_oriole_exc_px:
++	str	w10, [x9], #4
++	subs	x11, x11, #1
++	b.ne	L_oriole_exc_px
++	dsb	sy
++	// Flush DECON at 0x1C300030 with value 0x3061
++	movz	x9, #0x0030
++	movk	x9, #0x1C30, lsl #16
++	movz	w10, #0x3061
++	str	w10, [x9]
++	dsb	sy
++L_oriole_exc_hang:
++	b	L_oriole_exc_hang
  	.align 12, 0
  
  #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
@@ -4459,10 +4479,29 @@ index 6aa6fe4..5860788 100644
  
  	/* create_l1_table_entry(virt_base, L1 table, L2 table, scratch1, scratch2, scratch3) */
  	create_l1_table_entry	$0, $3, $4, $6, $7, $8
-@@ -467,8 +528,10 @@ start_cpu:
+@@ -467,8 +528,29 @@ start_cpu:
  	.globl EXT(start_first_cpu)
  LEXT(start_first_cpu)
  
++// Oriole: draw yellow bar at start_first_cpu (MMU off, physical addresses)
++	// Framebuffer at 0xFAC00000, draw 8 rows of yellow (0xFFFF0000)
++	movz	w10, #0xFF00
++	movk	w10, #0xFFFF, lsl #16
++	movz	x9, #0x0030
++	movk	x9, #0xFAC0, lsl #16
++	movz	x11, #8640
++L_oriole_yellow_bar:
++	str		w10, [x9], #4
++	subs	x11, x11, #1
++	b.ne	L_oriole_yellow_bar
++	dsb		sy
++	// Flush DECON to make yellow bar visible
++	movz	x9, #0x0030
++	movk	x9, #0x1C30, lsl #16		// 0x1C300030 = DECON flush register
++	movz	w10, #0x3061
++	str		w10, [x9]
++	dsb		sy
++
 +#if !SHENG
  	// Unlock the core for debugging
  	msr		OSLAR_EL1, xzr
@@ -4871,13 +4910,28 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 index 648cb70..103a940 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -1230,6 +1230,10 @@ gc_update_color(int color, boolean_t fore)
+@@ -1230,6 +1230,25 @@ gc_update_color(int color, boolean_t fore)
++static volatile uint32_t *oriole_decon_vintcon0 = NULL;
++void oriole_decon_init(vm_offset_t decon_virt);
++void oriole_decon_flush(void);
++void oriole_decon_init(vm_offset_t decon_virt) {
++	if (decon_virt) {
++		oriole_decon_vintcon0 = (volatile uint32_t *)(decon_virt + 0x30ULL);
++	}
++}
++void oriole_decon_flush(void) {
++	if (oriole_decon_vintcon0) {
++		__asm__ volatile("dsb sy" ::: "memory");
++		*oriole_decon_vintcon0 = 0x3061U;
++		__asm__ volatile("dsb sy" ::: "memory");
++	}
++}
  void
  vcputc_options(char c, __unused bool poll)
  {
 +#if SHENG
 +	/* Characters are already retained; let the native panel render them without competing renderers. */
-+	if (sheng_panel_ready || sheng_status_pixels) return;
++	if (sheng_panel_ready || sheng_status_pixels) { oriole_decon_flush(); return; }
 +#endif
  	if (gc_initialized && gc_enabled) {
  		VCPUTC_LOCK_LOCK();
@@ -6047,7 +6101,7 @@ diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
 index db1c4a0..bf1b8c6 100644
 --- a/pexpert/arm/pe_init.c
 +++ b/pexpert/arm/pe_init.c
-@@ -125,10 +125,20 @@ pe_init_fill_buffer_from_property(DTEntry entry, const char *property_name, char
+@@ -125,10 +125,22 @@ pe_init_fill_buffer_from_property(DTEntry entry, const char *property_name, char
  	}
  }
  
@@ -6060,6 +6114,8 @@ index db1c4a0..bf1b8c6 100644
 +#if SHENG
 +#include "pe_sheng_io_zero.h"
 +#endif
++
++extern void oriole_decon_init(vm_offset_t decon_virt);
 +
  static void
  check_for_panic_log(void)
@@ -6119,7 +6175,7 @@ index db1c4a0..bf1b8c6 100644
  }
  
  int
-@@ -546,17 +575,54 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+@@ -546,17 +575,59 @@ PE_init_platform(boolean_t vm_initialized, void *args)
  void
  PE_create_console(void)
  {
@@ -6171,6 +6227,11 @@ index db1c4a0..bf1b8c6 100644
 +#if SHENG
 +	sheng_bootstrap_capture_end();
 +#endif
++/* Oriole: map DECON + init framebuffer flush once VM is ready */
++{
++    vm_offset_t __oriole_decon_kva = ml_io_map(0x1C300000ULL, 0x1000ULL);
++    if (__oriole_decon_kva) oriole_decon_init(__oriole_decon_kva);
++}
  }
  
  int
@@ -9323,7 +9384,7 @@ index 5a6cd33..fa27f9a 100644
 +#ifdef ARM64_BOARD_CONFIG_SHENG
 +#include <pexpert/arm64/SHENG.h>
 +#define MAX_L2_CLINE                   6
-+#define MAX_CPUS                       16 /* akita: zuma has nine cores */
++#define MAX_CPUS                        8 /* oriole: Tensor G1 has eight cores */
 +#define MAX_CPU_CLUSTERS               1
 +#define CORE_NCTRS                     8
 +#endif /* ARM64_BOARD_CONFIG_SHENG */
