@@ -478,19 +478,18 @@ jobs:
                   panel_path.write_text(panel)
                   print("Patched pexpert/arm/pe_sheng_panel.h with oriole_decon_flush")
 
-          # 1c. Patch pexpert/arm/pe_sheng_log.h: replace ml_io_map with phystokv in
-          #     sheng_native_log_panel (ml_io_map returns 0 before kmem_alloc is up;
-          #     phystokv uses the bootstrap page-table mapping that start.s already sets up)
+          # 1c. Patch pexpert/arm/pe_sheng_log.h: keep ml_io_map in sheng_native_log_panel
+          #     (now called after PE_init_platform so kmem_alloc is up and ml_io_map works)
           sheng_log_path = Path("pexpert/arm/pe_sheng_log.h")
           if sheng_log_path.exists():
               sheng_log = sheng_log_path.read_text()
-              if "ml_io_map(first - offset, bytes)" in sheng_log:
+              if "const vm_offset_t mapped = phystokv(first - offset);" in sheng_log:
                   sheng_log = sheng_log.replace(
-                      "const vm_offset_t mapped = ml_io_map(first - offset, bytes);",
-                      "const vm_offset_t mapped = phystokv(first - offset);"
+                      "const vm_offset_t mapped = phystokv(first - offset);",
+                      "const vm_offset_t mapped = ml_io_map(first - offset, bytes);"
                   )
                   sheng_log_path.write_text(sheng_log)
-                  print("Patched pexpert/arm/pe_sheng_log.h: ml_io_map -> phystokv in sheng_native_log_panel")
+                  print("Patched pexpert/arm/pe_sheng_log.h: phystokv -> ml_io_map in sheng_native_log_panel")
 
           # 2. Patch osfmk/arm/arm_init.c: KVA breadcrumbs around arm_vm_init and PE_init_platform
           ai_path = Path("osfmk/arm/arm_init.c")
@@ -504,13 +503,15 @@ jobs:
               ai = ai.replace("#include <pexpert/arm64/boot.h>", "#include <pexpert/arm64/boot.h>\n" + decl, 1)
 
               # 2a. (Removed: ml_io_map after arm_vm_init returns 0 because kmem_alloc is not
-              #     initialized yet. Framebuffer uses phystokv via sheng_native_log_panel instead.)
+              #     initialized yet. Framebuffer mapping happens in sheng_native_log_panel after
+              #     PE_init_platform where ml_io_map works.)
               #     DECON mapping moved to PE_create_console (below).
 
-              # 2b. Before PE_init_platform(): sheng_log_begin + sheng_native_log_panel
+              # 2b. Before PE_init_platform(): sheng_log_begin only (retained log, no panel mapping needed yet)
+              #     sheng_native_log_panel is called after PE_init_platform so ml_io_map works (VM ready).
               ai = ai.replace(
                   "PE_init_platform(FALSE, args); /* Get platform expert set up */",
-                  "/* Oriole: sheng log panel bound before PE_init_platform */\n#if SHENG\n    sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n    sheng_native_log_panel(args);\n#endif\nPE_init_platform(FALSE, args); /* Get platform expert set up */",
+                  "/* Oriole: sheng log begin before PE_init_platform (retained log only) */\n#if SHENG\n    sheng_log_begin(args->physBase, args->virtBase, &_mh_execute_header);\n#endif\nPE_init_platform(FALSE, args); /* Get platform expert set up */",
                   1
               )
 
@@ -523,7 +524,7 @@ jobs:
                   "/* keep video console active on oriole */"
               )
               ai_path.write_text(ai)
-              print("Patched osfmk/arm/arm_init.c: KVA breadcrumbs (cyan after arm_vm_init, sheng before PE_init_platform, green after PE_init_platform)")
+              print("Patched osfmk/arm/arm_init.c: sheng_log_begin before PE_init_platform, sheng_native_log_panel after PE_init_platform (ml_io_map works)")
 
           # 2b. Integrate the akita patch's retained framebuffer console (sheng_log_begin,
           #     sheng_native_log_panel, sheng_log_putc, sheng_vm_trace_remap) for Pixel 6:
@@ -576,10 +577,11 @@ jobs:
                       r'(?m)^[ \t]*#if SHENG\n[ \t]*' + re.escape(body_p) + r'\n[ \t]*#endif\n'
                   )
                   if pat_p.search(ai):
-                      # Already called before PE_init_platform; replace the post-PE_create_console occurrence with a comment
-                      ai = pat_p.sub("\t// sheng_native_log_panel already called before PE_init_platform\n", ai, count=1)
+                      # Already called before PE_init_platform; replace with ungated call before PE_create_console
+                      ai = pat_p.sub(call_p, ai, count=1)
                   elif call_p not in ai:
-                      ai = ai.replace("\tPE_create_console();\n", "\t// sheng_native_log_panel called before PE_init_platform\n", 1)
+                      # Call sheng_native_log_panel after PE_init_platform (VM ready, ml_io_map works)
+                      ai = ai.replace("\tPE_create_console();\n", call_p + "\tPE_create_console();\n", 1)
                   # Also ungate sheng_log_status calls around PE_create_console
                   for status_call in ('sheng_log_status("PE_create_console enter");',
                                        'sheng_log_status("PE_create_console returned");'):
@@ -620,7 +622,7 @@ jobs:
                       result.append(line)
                   ai = '\n'.join(result)
                   ai_path.write_text(ai)
-                  print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel / sheng_vm_trace_remap for oriole")
+                  print("Patched osfmk/arm/arm_init.c: ungated sheng_log_begin / sheng_native_log_panel / sheng_vm_trace_remap for oriole; sheng_native_log_panel called after PE_init_platform")
 
           # 2c. Patch pexpert/arm/pe_init.c: map DECON + call oriole_decon_init inside
           #     PE_create_console (VM is ready here, so ml_io_map works). This replaces
