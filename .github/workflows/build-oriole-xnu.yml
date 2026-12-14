@@ -638,14 +638,14 @@ jobs:
                   if include_anchor:
                       pe = pe.replace(
                           include_anchor,
-                          include_anchor + "\nextern void oriole_decon_init(vm_offset_t decon_virt);\nextern vm_offset_t ml_io_map(ppnum_t pa, vm_size_t size);\n",
+                          include_anchor + "\nextern void oriole_decon_init(vm_offset_t decon_virt);\nextern vm_offset_t ml_io_map(vm_offset_t pa, vm_size_t size);\n",
                           1
                       )
               # Insert DECON mapping at the start of PE_create_console
               if "oriole_decon_init(0x1C300000" not in pe:
                   pe = pe.replace(
                       "void\nPE_create_console(void)\n{",
-                      "void\nPE_create_console(void)\n{\n/* Oriole: map DECON + init framebuffer flush once VM is ready */\n{\n    vm_offset_t __oriole_decon_kva = ml_io_map(0x1C300000ULL >> PAGE_SHIFT, 0x1000ULL);\n    if (__oriole_decon_kva) oriole_decon_init(__oriole_decon_kva);\n}\n",
+                      "void\nPE_create_console(void)\n{\n/* Oriole: map DECON + init framebuffer flush once VM is ready */\n{\n    vm_offset_t __oriole_decon_kva = ml_io_map(0x1C300000ULL, 0x1000ULL);\n    if (__oriole_decon_kva) oriole_decon_init(__oriole_decon_kva);\n}\n",
                       1
                   )
                   pe_path.write_text(pe)
