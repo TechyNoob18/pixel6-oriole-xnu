@@ -413,7 +413,7 @@ jobs:
               DO_CTFMERGE=0 \
               CFLAGS_KERNEL=-mkernel \
               CXXFLAGS_KERNEL=-fapple-kext \
-              CFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
+              CFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -mno-sha3 -DXNU_NATIVE_ARCH_TIMER=1 -DXNU_DT_PANIC_REGION=1 -Wno-error" \
               CXXFLAGS_EXTRA="-Wno-reserved-identifier -I$SDK_PATH/usr/local/include -mno-implicit-sme -Wno-error -Wno-elaborated-enum-base" \
               LD_KERNEL_LIBS="$CLANG_RT" \
               build 2>&1 | tee ../../logs/xnu-build.log
