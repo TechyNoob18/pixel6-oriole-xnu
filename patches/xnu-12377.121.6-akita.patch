@@ -4910,13 +4910,14 @@ diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
 index 648cb70..103a940 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -1230,6 +1230,25 @@ gc_update_color(int color, boolean_t fore)
+@@ -1230,6 +1230,26 @@ gc_update_color(int color, boolean_t fore)
 +static volatile uint32_t *oriole_decon_vintcon0 = NULL;
 +void oriole_decon_init(vm_offset_t decon_virt);
 +void oriole_decon_flush(void);
 +void oriole_decon_init(vm_offset_t decon_virt) {
 +	if (decon_virt) {
 +		oriole_decon_vintcon0 = (volatile uint32_t *)(decon_virt + 0x30ULL);
++		oriole_decon_flush();
 +	}
 +}
 +void oriole_decon_flush(void) {
@@ -7393,13 +7394,14 @@ new file mode 100644
 index 0000000..cef7c7e
 --- /dev/null
 +++ b/pexpert/arm/pe_sheng_panel.h
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,244 @@
 +/* SPDX-License-Identifier: MIT */
 +/* Reuse the XNU font; keep the boot summary independent of the retained-log writer. */
 +#define iso_font sheng_panel_font
 +#include "pe_sheng_font.h"
 +#undef iso_font
 +
++extern void oriole_decon_flush(void);
 +volatile uint64_t sheng_panel_ready, sheng_panel_characters, sheng_panel_witness;
 +volatile uint64_t sheng_status_witness;
 +char sheng_status_message[45];
@@ -7453,6 +7455,7 @@ index 0000000..cef7c7e
 +    }
 +    sheng_qr_draw(sheng_panic_panel.base, sheng_panic_panel.stride, width, height);
 +    __asm__ volatile ("dsb sy" ::: "memory");
++    oriole_decon_flush();
 +}
 +
 +/* Map the separate text region in the same native mapping; do not share pixels with the old stage strip. */
@@ -7501,6 +7504,7 @@ index 0000000..cef7c7e
 +    if (white && *(volatile uint32_t *)white == 0xffffffffu) sheng_status_witness = 1;
 +out:
 +    __atomic_store_n(&sheng_status_writer, 0, __ATOMIC_RELEASE);
++    oriole_decon_flush();
 +}
 +
 +void sheng_log_status(const char *message)
@@ -7558,12 +7562,14 @@ index 0000000..cef7c7e
 +        sheng_panel.y = sheng_panel.pinned;
 +        sheng_panel_clear_row(sheng_panel.y);
 +        if (sheng_panel.y + 1 < sheng_panel.rows) sheng_panel_clear_row(sheng_panel.y + 1);
++        oriole_decon_flush();
 +        return;
 +    }
 +    if (sheng_panel_wrap) {
 +        sheng_panel.y++;
 +        sheng_panel_clear_row(sheng_panel.y);
 +        if (sheng_panel.y + 1 < sheng_panel.rows) sheng_panel_clear_row(sheng_panel.y + 1);
++        oriole_decon_flush();
 +        return;
 +    }
 +    if (sheng_panel.y >= sheng_panel.rows - 1) {
@@ -7587,6 +7593,7 @@ index 0000000..cef7c7e
 +        sheng_panel.y++;
 +    }
 +    sheng_panel_clear_row(sheng_panel.y);
++    oriole_decon_flush();
 +}
 +
 +static void sheng_panel_putc(unsigned char byte)
@@ -7630,6 +7637,7 @@ index 0000000..cef7c7e
 +    sheng_panel.y = sheng_panel.pinned;
 +    sheng_panel.x = 0;
 +    sheng_panel_clear_row(sheng_panel.y);
++    oriole_decon_flush();
 +}
 diff --git a/pexpert/arm/pe_sheng_panic_qr.h b/pexpert/arm/pe_sheng_panic_qr.h
 new file mode 100644
